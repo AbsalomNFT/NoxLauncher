@@ -8,6 +8,8 @@ package main
 #include <stdlib.h>
 int nox_run(const char* url, const char* title, int w, int h);
 void nox_close(void);
+void nox_set_tray(int on);
+void nox_notify(const char* title, const char* text);
 */
 import "C"
 
@@ -34,3 +36,21 @@ func nativeWindow(url string, w, h int) bool {
 }
 
 func nativeClose() { C.nox_close() }
+
+func nativeSetTray(on bool) {
+	v := 0
+	if on {
+		v = 1
+	}
+	C.nox_set_tray(C.int(v))
+}
+
+func nativeNotify(title, text string) {
+	if !nativeUp {
+		return
+	}
+	ct, cx := C.CString(title), C.CString(text)
+	defer C.free(unsafe.Pointer(ct))
+	defer C.free(unsafe.Pointer(cx))
+	C.nox_notify(ct, cx)
+}

@@ -273,4 +273,5 @@ func checkUpdate() {
 	}
 	_ = os.WriteFile(p+".new.version", []byte(ver), 0o644)
 	setUpd(func(u *UpdateState) { *u = UpdateState{State: "ready", Version: ver, Notes: notes} })
+	nativeNotify("Mise à jour prête : Nox Launcher "+ver, "Elle s'installera au prochain lancement, ou tout de suite avec « Redémarrer ».")
 }

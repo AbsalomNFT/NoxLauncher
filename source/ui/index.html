@@ -20,6 +20,9 @@
     </div>
     <div class="tb-tools">
       <button class="upd" id="upd" hidden><i></i><span></span></button>
+      <button class="tb-btn" id="check-upd" data-tip="Rechercher une mise à jour de Nox">
+        <svg viewBox="0 0 24 24"><path d="M12 4v10m0 0-4-4m4 4 4-4M5 16v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
       <button class="tb-btn" id="rescan" data-tip="Réanalyser l'ordinateur (F5)">
         <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
@@ -30,7 +33,7 @@
       <button class="tb-btn win-only" id="win-min" aria-label="Réduire">
         <svg viewBox="0 0 24 24"><path d="M6 12.5h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
       </button>
-      <button class="tb-btn close win-only" id="win-close" aria-label="Fermer">
+      <button class="tb-btn close win-only" id="win-close" aria-label="Fermer" data-tip="Fermer (Nox reste près de l'horloge)">
         <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
       </button>
     </div>
@@ -72,6 +75,11 @@
       <div class="opt">
         <label class="switch"><input type="checkbox" id="close-on-launch"><i></i></label>
         <div><b>Fermer Nox au lancement</b><small>Le launcher se ferme dès que le jeu démarre.</small></div>
+      </div>
+      <div class="opt win-only-flex">
+        <label class="switch"><input type="checkbox" id="tray-on-close"><i></i></label>
+        <div style="flex:1"><b>Garder Nox près de l'horloge</b><small>La croix range Nox dans la zone de notification de Windows au lieu de le quitter.</small></div>
+        <button class="mini" id="quit-now">Quitter Nox</button>
       </div>
       <div class="opt">
         <button class="mini" id="edit-servers">Modifier la liste des serveurs</button>

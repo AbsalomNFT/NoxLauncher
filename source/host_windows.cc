@@ -3,10 +3,67 @@
 #include "webview/webview.h"
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <shellapi.h>
 #include <string.h>
+#include <string>
 
 static webview_t W = nullptr;
 static HWND H = nullptr;
+
+// ---- Icône de la zone de notification (à côté de l'horloge) ----
+static const UINT WM_NOXTRAY = WM_APP + 42;
+static UINT WM_TASKBARCREATED = 0;
+static NOTIFYICONDATAW nid;
+static HICON trayIcon = nullptr;
+static bool trayOnClose = true; // la croix range Nox au lieu de le quitter
+static bool quitting = false;
+static bool hintShown = false;
+
+static void tray_add() {
+  memset(&nid, 0, sizeof(nid));
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = H;
+  nid.uID = 1;
+  nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  nid.uCallbackMessage = WM_NOXTRAY;
+  nid.hIcon = trayIcon;
+  wcsncpy(nid.szTip, L"Nox Launcher", 127);
+  Shell_NotifyIconW(NIM_ADD, &nid);
+}
+
+static void tray_balloon(const wchar_t *title, const wchar_t *text) {
+  nid.uFlags = NIF_INFO;
+  wcsncpy(nid.szInfoTitle, title, 63);
+  wcsncpy(nid.szInfo, text, 255);
+  nid.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
+  Shell_NotifyIconW(NIM_MODIFY, &nid);
+  nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+}
+
+static void win_show() {
+  ShowWindow(H, SW_SHOW);
+  if (IsIconic(H)) ShowWindow(H, SW_RESTORE);
+  SetForegroundWindow(H);
+}
+
+static void tray_menu() {
+  HMENU m = CreatePopupMenu();
+  AppendMenuW(m, MF_STRING, 1, L"Ouvrir Nox Launcher");
+  AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(m, MF_STRING, 2, L"Quitter");
+  SetMenuDefaultItem(m, 1, FALSE);
+  POINT p;
+  GetCursorPos(&p);
+  SetForegroundWindow(H);
+  int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, p.x, p.y, 0, H, nullptr);
+  PostMessageW(H, WM_NULL, 0, 0);
+  DestroyMenu(m);
+  if (c == 1) win_show();
+  if (c == 2) {
+    quitting = true;
+    PostMessageW(H, WM_CLOSE, 0, 0);
+  }
+}
 
 static LRESULT CALLBACK nox_sub(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
   switch (m) {
@@ -17,11 +74,39 @@ static LRESULT CALLBACK nox_sub(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, 
     return DefWindowProcW(h, m, wp, -1); // pas de cadre repeint
   case WM_NCPAINT:
     return 0;
+  case WM_CLOSE:
+    if (trayOnClose && !quitting) {
+      ShowWindow(h, SW_HIDE);
+      if (!hintShown) {
+        hintShown = true;
+        tray_balloon(L"Nox Launcher continue en arrière-plan",
+                     L"Retrouve-le à côté de l'horloge. Clic droit pour quitter.");
+      }
+      return 0;
+    }
+    break;
+  case WM_DESTROY:
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+    break;
+  case WM_NOXTRAY:
+    switch (LOWORD(lp)) {
+    case WM_LBUTTONUP:
+    case WM_LBUTTONDBLCLK:
+    case NIN_BALLOONUSERCLICK:
+      win_show();
+      return 0;
+    case WM_RBUTTONUP:
+    case WM_CONTEXTMENU:
+      tray_menu();
+      return 0;
+    }
+    return 0;
   case WM_NCHITTEST: {
     LRESULT r = DefSubclassProc(h, m, wp, lp);
     return r == HTNOWHERE ? HTCLIENT : r;
   }
   }
+  if (m == WM_TASKBARCREATED && WM_TASKBARCREATED) tray_add(); // l'Explorateur a redémarré
   return DefSubclassProc(h, m, wp, lp);
 }
 
@@ -32,6 +117,9 @@ static void nox_win(const char *id, const char *req, void *) {
   } else if (strstr(req, "\"min\"")) {
     ShowWindow(H, SW_MINIMIZE);
   } else if (strstr(req, "\"close\"")) {
+    PostMessageW(H, WM_CLOSE, 0, 0); // rangé dans la zone de notification
+  } else if (strstr(req, "\"quit\"")) {
+    quitting = true;
     PostMessageW(H, WM_CLOSE, 0, 0);
   }
   webview_return(W, id, 0, "true");
@@ -92,6 +180,9 @@ extern "C" int nox_run(const char *url, const char *title, int w, int h) {
                                   GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
   if (big) SendMessageW(H, WM_SETICON, ICON_BIG, (LPARAM)big);
   if (small) SendMessageW(H, WM_SETICON, ICON_SMALL, (LPARAM)small);
+  trayIcon = small ? small : LoadIcon(nullptr, IDI_APPLICATION);
+  WM_TASKBARCREATED = RegisterWindowMessageW(L"TaskbarCreated");
+  tray_add();
 
   PW = w;
   PH = h;
@@ -116,5 +207,28 @@ extern "C" int nox_run(const char *url, const char *title, int w, int h) {
 }
 
 extern "C" void nox_close(void) {
+  quitting = true;
   if (H) PostMessageW(H, WM_CLOSE, 0, 0);
+}
+
+extern "C" void nox_set_tray(int on) { trayOnClose = on != 0; }
+
+static std::wstring widen(const char *s) {
+  int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+  std::wstring w(n > 0 ? n - 1 : 0, L'\0');
+  if (n > 1) MultiByteToWideChar(CP_UTF8, 0, s, -1, &w[0], n);
+  return w;
+}
+
+struct NoxNote { std::wstring title, text; };
+
+// Notification Windows depuis n'importe quel fil : exécutée sur le fil de la fenêtre.
+extern "C" void nox_notify(const char *title, const char *text) {
+  if (!W) return;
+  auto *n = new NoxNote{widen(title), widen(text)};
+  webview_dispatch(W, [](webview_t, void *arg) {
+    auto *n = (NoxNote *)arg;
+    tray_balloon(n->title.c_str(), n->text.c_str());
+    delete n;
+  }, n);
 }

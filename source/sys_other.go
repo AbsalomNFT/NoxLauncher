@@ -29,6 +29,9 @@ var nativeUp bool
 
 func nativeWindow(url string, w, h int) bool { return false }
 func nativeClose()                           {}
+func nativeSetTray(on bool)                  {}
+func fileVersion(path string) string         { return "" }
+func nativeNotify(title, text string)        {}
 
 func openWindow(url string, w, h int) func() {
 	fmt.Println("URL", url)

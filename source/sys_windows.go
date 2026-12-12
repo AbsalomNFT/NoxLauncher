@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/base64"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,6 +122,43 @@ func fixedDrives() []string {
 	return drives
 }
 
+// ---- Version d'un exécutable (ressource VERSIONINFO) ----
+
+var (
+	versionDLL      = syscall.NewLazyDLL("version.dll")
+	pGetFVISize     = versionDLL.NewProc("GetFileVersionInfoSizeW")
+	pGetFVI         = versionDLL.NewProc("GetFileVersionInfoW")
+	pVerQueryValueW = versionDLL.NewProc("VerQueryValueW")
+)
+
+func fileVersion(path string) string {
+	n, _, _ := pGetFVISize.Call(uintptr(unsafe.Pointer(u16(path))), 0)
+	if n == 0 || n > 1<<20 {
+		return ""
+	}
+	buf := make([]byte, n)
+	if r, _, _ := pGetFVI.Call(uintptr(unsafe.Pointer(u16(path))), 0, n, uintptr(unsafe.Pointer(&buf[0]))); r == 0 {
+		return ""
+	}
+	var info *struct {
+		Sig, StrucVer, MS, LS, PMS, PLS uint32
+	}
+	var l uint32
+	if r, _, _ := pVerQueryValueW.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(u16(`\`))),
+		uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&l))); r == 0 || info == nil || info.Sig != 0xFEEF04BD {
+		return ""
+	}
+	a, b, c, d := info.MS>>16, info.MS&0xffff, info.LS>>16, info.LS&0xffff
+	if a == 0 && b == 0 && c == 0 && d == 0 {
+		return ""
+	}
+	v := fmt.Sprintf("%d.%d.%d", a, b, c)
+	if d != 0 {
+		v += fmt.Sprintf(".%d", d)
+	}
+	return v
+}
+
 // ---- Instance unique ----
 
 func singleInstance() bool {
@@ -131,6 +169,7 @@ func singleInstance() bool {
 func focusExisting(title string) {
 	h, _, _ := pFindWindowW.Call(0, uintptr(unsafe.Pointer(u16(title))))
 	if h != 0 {
+		pShowWindow.Call(h, 5) // SW_SHOW (fenêtre rangée près de l'horloge)
 		pShowWindow.Call(h, 9) // SW_RESTORE
 		pSetForegroundWindow.Call(h)
 	}

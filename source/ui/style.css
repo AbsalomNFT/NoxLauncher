@@ -90,8 +90,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tb-btn:hover { background: rgba(255,255,255,.08); color: var(--ink); }
 .tb-btn.close:hover { background: #c4314b; color: #fff; }
 .tb-sep { width: 1px; height: 16px; margin: 0 6px; background: var(--line); }
-body:not(.native) .win-only { display: none; }
+body:not(.native) .win-only, body:not(.native) .win-only-flex { display: none; }
 #rescan.spin svg { animation: spin 1s linear infinite; }
+#check-upd.busy svg { animation: bob 1s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(3px); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- Rail ---------- */
@@ -267,7 +269,7 @@ h1.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rec
 .prow code.soon { color: var(--faint); direction: ltr; font-family: Inter; }
 .prow .src { display: block; font: 11px Inter; color: var(--faint); }
 .prow .acts { display: flex; gap: 6px; }
-.opt { display: flex; align-items: center; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
+.opt, .win-only-flex { display: flex; align-items: center; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
 .opt small { display: block; color: var(--muted); font-size: 12px; }
 .opt b { font-weight: 600; }
 .switch { position: relative; flex: none; width: 42px; height: 24px; }

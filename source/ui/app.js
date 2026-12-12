@@ -109,7 +109,8 @@
     else if (g.client.found) a = check('soft', 'miss', `${esc(g.short)} non détecté`, `${esc(g.client.name)} le cherchera lui-même`, `<button class="mini" data-act="locate" data-kind="game">Localiser</button>`);
     else a = check('miss', 'miss', `${esc(g.short)} non détecté`, 'Installé ailleurs ? Indique où.', `<button class="mini" data-act="locate" data-kind="game">Localiser</button>`);
     const c = g.client;
-    if (c.found) b = check('', 'ok', `${esc(c.name)} <span style="color:var(--muted);font-weight:500">· prêt</span>`, esc(c.path), folderBtn(c.path), c.path);
+    if (c.found) b = check('', 'ok', `${esc(c.name)} <span style="color:var(--muted);font-weight:500">· ${c.version ? 'v' + esc(c.version) + ' · ' : ''}prêt</span>`, esc(c.path), folderBtn(c.path), c.path)
+      .replace('<div class="check ', `<div data-tip="${esc(c.name)} se met à jour tout seul à chaque lancement par Nox" class="check `);
     else b = check('miss', 'miss', `${esc(c.name)} introuvable`, 'Nécessaire pour rejoindre les serveurs',
       `${c.installUrl ? `<button class="mini accent" data-act="url" data-url="${esc(c.installUrl)}">Installer</button>` : ''}<button class="mini" data-act="locate" data-kind="client">Localiser</button>`);
     return a + b;
@@ -212,6 +213,7 @@
       return `<div class="pgame"><h4>${esc(g.name)}</h4>${row('Jeu', 'game', g.game)}${row(esc(g.client.name), 'client', g.client)}</div>`;
     }).join('');
     $('#close-on-launch').checked = !!state.settings.closeOnLaunch;
+    $('#tray-on-close').checked = state.settings.trayOnClose !== false;
     $('#servers-file').textContent = state.serversFile;
     $('#about').innerHTML = `${esc(state.app)} ${esc(state.version)} · ${esc(state.studio)}<br>Tes réglages restent sur cet ordinateur.`;
   }
@@ -263,6 +265,8 @@
   });
   $('#open-settings').onclick = () => { renderSettings(); $('#drawer').hidden = !$('#drawer').hidden; };
   $('#close-on-launch').onchange = e => call('settings', { closeOnLaunch: e.target.checked }).then(s => { state.settings = s; });
+  $('#tray-on-close').onchange = e => call('settings', { trayOnClose: e.target.checked }).then(s => { state.settings = s; });
+  $('#quit-now').onclick = () => native ? window.noxWin('quit') : call('quit');
   $('#edit-servers').onclick = () => call('open', { what: 'servers' });
   $('#rescan').onclick = async () => {
     const b = $('#rescan'); b.classList.add('spin');
@@ -327,7 +331,28 @@
       await call('update/apply');
     } catch (e) { $('#launch').hidden = true; toast(e.message, true); }
   };
-  $('#upd-check').onclick = () => pollUpdate(true);
+  // Recherche manuelle : on attend la réponse de GitHub et on la dit clairement.
+  async function checkNow() {
+    const btn = $('#check-upd');
+    if (btn.classList.contains('busy')) return;
+    btn.classList.add('busy');
+    try {
+      let r = await call('update', { check: true });
+      for (let i = 0; i < 40 && r.update.state === 'checking'; i++) {
+        await new Promise(res => setTimeout(res, 300));
+        r = await call('update');
+      }
+      const u = r.update;
+      if (u.state === 'uptodate') toast(`Nox est à jour (v${r.current}).`);
+      else if (u.state === 'downloading') toast(`Mise à jour ${u.version} trouvée : téléchargement en cours…`);
+      else if (u.state === 'ready') toast(`La version ${u.version} est prête : clique sur « Redémarrer » en haut.`);
+      else if (u.state === 'error') toast(`Impossible de vérifier : ${u.error}.`, true);
+      pollUpdate(false);
+    } catch (e) { toast(e.message, true); }
+    btn.classList.remove('busy');
+  }
+  $('#check-upd').onclick = checkNow;
+  $('#upd-check').onclick = checkNow;
 
   // ---------- Démarrage ----------
   (async function boot() {

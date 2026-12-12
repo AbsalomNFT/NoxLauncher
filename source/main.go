@@ -139,13 +139,14 @@ func fetchRemoteNow(u string) ([]Server, bool) {
 type Settings struct {
 	Paths         map[string]string `json:"paths"`
 	CloseOnLaunch bool              `json:"closeOnLaunch"`
+	TrayOnClose   bool              `json:"trayOnClose"`
 	LastGame      string            `json:"lastGame,omitempty"`
 	Played        map[string]int64  `json:"played"`
 }
 
 var (
 	mu       sync.Mutex
-	settings = Settings{Paths: map[string]string{}, Played: map[string]int64{}, CloseOnLaunch: true}
+	settings = Settings{Paths: map[string]string{}, Played: map[string]int64{}, CloseOnLaunch: true, TrayOnClose: true}
 )
 
 func dataDir() string {
@@ -184,6 +185,7 @@ type ClientState struct {
 	Name       string `json:"name"`
 	InstallURL string `json:"installUrl,omitempty"`
 	Note       string `json:"note,omitempty"`
+	Version    string `json:"version,omitempty"`
 	Found
 }
 
@@ -244,7 +246,7 @@ func buildState(force bool) State {
 			gs[i] = GameState{
 				ID: g.ID, Name: g.Name, Short: g.Short, Soon: g.Soon,
 				Game:    gm,
-				Client:  ClientState{Name: g.Client.Name, InstallURL: g.Client.InstallURL, Note: g.Client.Note, Found: cl},
+				Client:  ClientState{Name: g.Client.Name, InstallURL: g.Client.InstallURL, Note: g.Client.Note, Found: cl, Version: clientVersion(cl.Path)},
 				Servers: list,
 				Ready:   cl.Found && !g.Soon,
 			}
@@ -259,6 +261,25 @@ func buildState(force bool) State {
 // ---------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------
+
+// clientVersion lit la version d'Arcane MP / FiveM (ressource de l'exe, ou
+// à défaut celle de la DLL du client posée à côté).
+func clientVersion(exe string) string {
+	if exe == "" {
+		return ""
+	}
+	if v := fileVersion(exe); v != "" {
+		return v
+	}
+	for _, dll := range []string{"ArcaneMPClient.dll"} {
+		if p := filepath.Join(filepath.Dir(exe), dll); exists(p) {
+			if v := fileVersion(p); v != "" {
+				return v
+			}
+		}
+	}
+	return ""
+}
 
 func play(serverID string) error {
 	sf := loadServers()
@@ -467,6 +488,10 @@ func api(addr string) http.Handler {
 		if v, ok := m["closeOnLaunch"].(bool); ok {
 			settings.CloseOnLaunch = v
 		}
+		if v, ok := m["trayOnClose"].(bool); ok {
+			settings.TrayOnClose = v
+			nativeSetTray(v)
+		}
 		if v, ok := m["lastGame"].(string); ok && gameByID(v) != nil {
 			settings.LastGame = v
 		}
@@ -584,6 +609,7 @@ func main() {
 	url := "http://" + addr + "/index.html#" + token
 
 	// 1. Fenêtre native sans bordure (WebView2 intégré).
+	nativeSetTray(settings.TrayOnClose)
 	go func() {
 		<-quit
 		nativeClose()
