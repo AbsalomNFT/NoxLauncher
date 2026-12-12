@@ -51,6 +51,7 @@ type Server struct {
 	Discord     string   `json:"discord,omitempty"`
 	Website     string   `json:"website,omitempty"`
 	Featured    bool     `json:"featured,omitempty"`
+	Logo        string   `json:"logo,omitempty"` // « servers/lumos.png » (dans le launcher) ou une adresse https
 }
 
 type ServerFile struct {
@@ -240,6 +241,9 @@ func buildState(force bool) State {
 			for _, s := range sf.Servers {
 				if s.Game == g.ID {
 					s.Password = "" // jamais renvoyé à la page
+					if s.Logo != "" && !strings.HasPrefix(s.Logo, "https://") && (strings.Contains(s.Logo, "..") || strings.Contains(s.Logo, ":")) {
+						s.Logo = ""
+					}
 					list = append(list, s)
 				}
 			}
@@ -457,7 +461,16 @@ func api(addr string) http.Handler {
 		mu.Unlock()
 		writeJSON(w, map[string]bool{"ok": true, "close": closeIt})
 		if closeIt {
-			go func() { time.Sleep(2500 * time.Millisecond); quit <- struct{}{} }()
+			// Fenêtre native : Nox se range près de l'horloge (il reste
+			// disponible). Mode de secours Edge : il se ferme.
+			go func() {
+				time.Sleep(2500 * time.Millisecond)
+				if nativeUp {
+					nativeHide()
+				} else {
+					quit <- struct{}{}
+				}
+			}()
 		}
 	}))
 	mux.HandleFunc("/api/locate", guard(func(w http.ResponseWriter, r *http.Request) {

@@ -58,6 +58,8 @@
   const LOGOS = { hogwarts: 'bg/logo-hogwarts.png', gta5: 'bg/logo-gta5.png', gta6: 'bg/logo-gta6.png' };
   function sceneHTML(id) {
     if (custom[id]) return `<div class="bgimg kb" data-d="6" style="background-image:url('${custom[id]}')"></div>`;
+    if (id === 'gta5') return `<div class="bgimg blur" data-d="4" style="background-image:url('bg/gta5.jpg')"></div>
+      <div class="bgimg gta5-right" data-d="10" style="background-image:url('bg/gta5.jpg')"></div>`;
     if (['hogwarts', 'gta5', 'gta6'].includes(id)) return `<div class="bgimg kb ${id}" data-d="8" style="background-image:url('bg/${id}.jpg')"></div>`;
     return '<div class="amb"></div>';
   }
@@ -125,18 +127,21 @@
     else if (!g.client.found) btn = `<button class="play alt" data-act="url" data-url="${esc(g.client.installUrl)}">Installer ${esc(g.client.name)}</button>`;
     else btn = `<button class="play" data-act="play" data-server="${esc(s.id)}">${ICON.play}JOUER</button>`;
     const links = [
-      s.discord ? `<span class="chip link" data-act="url" data-url="${esc(s.discord)}">${ICON.discord}Discord</span>` : '',
-      s.website ? `<span class="chip link" data-act="url" data-url="${esc(s.website)}">${ICON.web}Site</span>` : '',
+      s.discord ? `<button class="lnk" data-act="url" data-url="${esc(s.discord)}">${ICON.discord}Discord</button>` : '',
+      s.website ? `<button class="lnk" data-act="url" data-url="${esc(s.website)}">${ICON.web}Site</button>` : '',
     ].join('');
     const last = (state.settings.played || {})[s.id];
-    const sub = status === 'open'
-      ? `<div class="sub"><span>${last ? 'Dernière visite ' + ago(last) : 'Jamais visité'}</span>${s.address ? `<code>${esc(s.address)}</code>` : ''}</div>` : '';
-    return `<article class="srv${compact ? ' compact' : ''}" style="animation-delay:${0.08 * i}s">
-      <div class="crest"><svg viewBox="0 0 80 92"><use href="#crest"/></svg><span>${esc(initial)}</span></div>
+    const logo = s.logo ? esc(s.logo) : '';
+    const sub = status === 'open' ? `<small class="sub">${last ? 'Dernière visite ' + ago(last) : 'Première visite'}</small>` : '';
+    return `<article class="srv${compact ? ' compact' : ''}${logo ? ' has-logo' : ''}" style="animation-delay:${0.08 * i}s">
+      ${logo ? `<div class="srv-aura" style="background-image:url('${logo}')"></div>` : ''}
+      <div class="srv-logo">${logo ? `<img src="${logo}" alt="">` : `<span>${esc(initial)}</span>`}</div>
       <div class="info">
-        <div class="name"><b>${esc(s.name)}</b>${s.tagline ? `<span class="tagline">${esc(s.tagline)}</span>` : ''}</div>
+        <div class="kicker"><span class="st ${status}">${esc(label)}</span>${(s.tags || []).map(t => `<i></i>${esc(t)}`).join('')}</div>
+        <h3>${esc(s.name)}</h3>
+        ${s.tagline ? `<div class="tagline">${esc(s.tagline)}</div>` : ''}
         ${s.description ? `<p>${esc(s.description)}</p>` : ''}
-        <div class="meta"><span class="chip status ${status}">${esc(label)}</span>${(s.tags || []).map(t => `<span class="chip">${esc(t)}</span>`).join('')}${links}</div>
+        ${links ? `<div class="links">${links}</div>` : ''}
       </div>
       <div class="side">${btn}${sub}</div>
     </article>`;
@@ -162,7 +167,7 @@
       $('#srv-count').textContent = list.length > 1 ? `Serveurs · ${list.length}` : list.length ? 'Serveur' : 'Serveurs';
       $('#server-list').innerHTML = list.length
         ? list.map((s, i) => serverHTML(s, g, i, i > 0)).join('')
-        : `<div class="empty"><div class="crest"><svg viewBox="0 0 80 92"><use href="#crest"/></svg></div><div><b>Aucun serveur pour l'instant</b>Les serveurs ${esc(g.short)} d'Absalom Studio apparaîtront ici.</div></div>`;
+        : `<div class="empty"><svg class="empty-mark" viewBox="0 0 64 64"><use href="#nox-mark"/></svg><div><b>Aucun serveur pour l'instant</b>Les serveurs ${esc(g.short)} d'Absalom Studio apparaîtront ici.</div></div>`;
     };
     if (animate) {
       document.body.classList.add('swap');
@@ -239,8 +244,8 @@
         $('#launch').hidden = false;
         const r = await call('play', { server: s.id });
         state.settings.played = Object.assign({}, state.settings.played, { [s.id]: Math.floor(Date.now() / 1000) });
-        $('#launch-sub').textContent = r.close ? 'Bon jeu ! Nox s\'éteint.' : 'Bon jeu !';
-        if (!r.close) setTimeout(() => { $('#launch').hidden = true; renderGame(false); }, 3500);
+        $('#launch-sub').textContent = r.close ? (native ? 'Bon jeu ! Nox se range près de l\'horloge.' : 'Bon jeu ! Nox s\'éteint.') : 'Bon jeu !';
+        setTimeout(() => { $('#launch').hidden = true; renderGame(false); }, 3500);
       }
     } catch (e) {
       $('#launch').hidden = true;

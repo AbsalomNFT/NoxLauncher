@@ -9,6 +9,7 @@ package main
 int nox_run(const char* url, const char* title, int w, int h);
 void nox_close(void);
 void nox_set_tray(int on);
+void nox_hide(void);
 void nox_notify(const char* title, const char* text);
 */
 import "C"
@@ -36,6 +37,8 @@ func nativeWindow(url string, w, h int) bool {
 }
 
 func nativeClose() { C.nox_close() }
+
+func nativeHide() { C.nox_hide() }
 
 func nativeSetTray(on bool) {
 	v := 0

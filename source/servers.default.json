@@ -10,10 +10,15 @@
       "address": "127.0.0.1:27020",
       "password": "",
       "status": "open",
-      "tags": ["Roleplay", "1892", "Arcane MP"],
+      "tags": [
+        "Roleplay",
+        "1892",
+        "Arcane MP"
+      ],
       "discord": "",
       "website": "",
-      "featured": true
+      "featured": true,
+      "logo": "servers/lumos.png"
     },
     {
       "id": "gta6-rp",
@@ -23,7 +28,10 @@
       "description": "Le prochain serveur d'Absalom Studio. Ouverture dès qu'une plateforme roleplay existera pour GTA VI sur PC.",
       "address": "",
       "status": "soon",
-      "tags": ["Roleplay", "GTA VI"]
+      "tags": [
+        "Roleplay",
+        "GTA VI"
+      ]
     }
   ]
 }

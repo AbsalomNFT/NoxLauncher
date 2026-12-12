@@ -29,6 +29,7 @@ var nativeUp bool
 
 func nativeWindow(url string, w, h int) bool { return false }
 func nativeClose()                           {}
+func nativeHide()                            {}
 func nativeSetTray(on bool)                  {}
 func fileVersion(path string) string         { return "" }
 func nativeNotify(title, text string)        {}

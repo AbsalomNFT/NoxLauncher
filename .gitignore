@@ -1,5 +1,5 @@
 # Exécutable compilé (publié dans les releases GitHub)
-/NoxLauncher.exe
+/*.exe
 *.old
 *.new
 *.new.version

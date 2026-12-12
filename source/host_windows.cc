@@ -12,6 +12,7 @@ static HWND H = nullptr;
 
 // ---- Icône de la zone de notification (à côté de l'horloge) ----
 static const UINT WM_NOXTRAY = WM_APP + 42;
+static const UINT WM_NOXHIDE = WM_APP + 43;
 static UINT WM_TASKBARCREATED = 0;
 static NOTIFYICONDATAW nid;
 static HICON trayIcon = nullptr;
@@ -88,6 +89,9 @@ static LRESULT CALLBACK nox_sub(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, 
   case WM_DESTROY:
     Shell_NotifyIconW(NIM_DELETE, &nid);
     break;
+  case WM_NOXHIDE: // jeu lancé : Nox se range près de l'horloge
+    ShowWindow(h, SW_HIDE);
+    return 0;
   case WM_NOXTRAY:
     switch (LOWORD(lp)) {
     case WM_LBUTTONUP:
@@ -209,6 +213,10 @@ extern "C" int nox_run(const char *url, const char *title, int w, int h) {
 extern "C" void nox_close(void) {
   quitting = true;
   if (H) PostMessageW(H, WM_CLOSE, 0, 0);
+}
+
+extern "C" void nox_hide(void) {
+  if (H) PostMessageW(H, WM_NOXHIDE, 0, 0);
 }
 
 extern "C" void nox_set_tray(int on) { trayOnClose = on != 0; }

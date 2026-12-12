@@ -1,5 +1,5 @@
 {
-  "remote": "https://raw.githubusercontent.com/AbsalomNFT/NoxLauncher/main/servers.json",
+  "remote": "",
   "servers": [
     {
       "id": "lumos",
@@ -17,7 +17,8 @@
       ],
       "discord": "",
       "website": "",
-      "featured": true
+      "featured": true,
+      "logo": "servers/lumos.png"
     },
     {
       "id": "gta6-rp",
