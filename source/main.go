@@ -381,6 +381,23 @@ func api(addr string) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		static.ServeHTTP(w, r)
 	})
+	// Fonds personnalisés : fonds\<jeu>.jpg|png|webp à côté de l'exe.
+	mux.HandleFunc("/custom-bg/", func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimPrefix(r.URL.Path, "/custom-bg/")
+		if gameByID(strings.TrimPrefix(id, "logo-")) == nil {
+			http.NotFound(w, r)
+			return
+		}
+		for _, ext := range []string{".jpg", ".jpeg", ".png", ".webp"} {
+			p := filepath.Join(exeDir(), "fonds", id+ext)
+			if exists(p) {
+				w.Header().Set("Cache-Control", "no-store")
+				http.ServeFile(w, r, p)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
 	guard := func(h func(w http.ResponseWriter, r *http.Request)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if r.Host != addr || r.Header.Get("X-Nox") != token || r.Method != http.MethodPost {

@@ -44,8 +44,23 @@
   const MONO = { hogwarts: 'HL', gta5: 'V', gta6: 'VI' };
   const PLATFORM = { hogwarts: 'Arcane MP', gta5: 'FiveM', gta6: 'à venir' };
   const SUB = { hogwarts: 'Le monde des sorciers, à plusieurs.', gta5: 'Los Santos, en roleplay.', gta6: 'Leonida vous attend, bientôt.' };
-  const art = {};
-  const getArt = id => art[id] || (art[id] = (window.NoxArt[id] || window.NoxArt.hogwarts)());
+  // Décors : images des jeux, ou fond perso (dossier « fonds » à côté de l'exe).
+  const custom = {};
+  function probeCustom(ids) {
+    const names = ids.flatMap(id => [id, 'logo-' + id]);
+    return Promise.all(names.map(id => new Promise(res => {
+      const im = new Image();
+      im.onload = () => { custom[id] = '/custom-bg/' + id; res(); };
+      im.onerror = () => res();
+      im.src = '/custom-bg/' + id;
+    })));
+  }
+  const LOGOS = { hogwarts: 'bg/logo-hogwarts.png', gta5: 'bg/logo-gta5.png', gta6: 'bg/logo-gta6.png' };
+  function sceneHTML(id) {
+    if (custom[id]) return `<div class="bgimg kb" data-d="6" style="background-image:url('${custom[id]}')"></div>`;
+    if (['hogwarts', 'gta5', 'gta6'].includes(id)) return `<div class="bgimg kb ${id}" data-d="8" style="background-image:url('bg/${id}.jpg')"></div>`;
+    return '<div class="amb"></div>';
+  }
 
   let state = null, current = null, artFlip = false;
 
@@ -135,8 +150,11 @@
     document.documentElement.dataset.game = g.id;
     const apply = () => {
       $('#g-eyebrow').innerHTML = `${esc(g.short)} <b>· ${esc(PLATFORM[g.id] || g.client.name)}</b>`;
+      const logo = custom['logo-' + g.id] || LOGOS[g.id];
       $('#g-title').innerHTML = titleHTML(g.name);
       $('#g-title').classList.toggle('long', g.name.length > 17);
+      $('#g-title').classList.toggle('sr', !!logo);
+      $('#g-logo').innerHTML = logo ? `<img class="game-logo ${g.id}" src="${logo}" alt="${esc(g.name)}">` : '';
       $('#g-sub').textContent = SUB[g.id] || '';
       $('#checks').innerHTML = checksHTML(g);
       const list = g.servers.slice().sort((a, b) => (b.featured | 0) - (a.featured | 0));
@@ -150,14 +168,13 @@
       setTimeout(() => { apply(); document.body.classList.remove('swap'); }, 190);
     } else apply();
     setArt(g.id, animate);
-    motes.mode(g.id);
   }
 
   function setArt(id, animate) {
-    const a = $('#hero .art.a'), b = $('#hero .art.b');
-    if (!animate) { a.innerHTML = getArt(id); a.style.opacity = 1; b.style.opacity = 0; artFlip = false; parallax.bind(a); return; }
+    const a = $('#hero .scene.a'), b = $('#hero .scene.b');
+    if (!animate) { a.innerHTML = sceneHTML(id); a.style.opacity = 1; b.style.opacity = 0; artFlip = false; parallax.bind(a); return; }
     const show = artFlip ? a : b, hide = artFlip ? b : a;
-    show.innerHTML = getArt(id);
+    show.innerHTML = sceneHTML(id);
     show.classList.add('out');
     requestAnimationFrame(() => { show.style.opacity = 1; show.classList.remove('out'); hide.style.opacity = 0; });
     artFlip = !artFlip;
@@ -183,7 +200,7 @@
       for (const l of layers) l.el.style.transform = `translate(${(-x * l.d * 1.6).toFixed(2)}px, ${(-y * l.d * 0.8).toFixed(2)}px)`;
       requestAnimationFrame(loop);
     })();
-    return { bind(root) { layers = [...root.querySelectorAll('g[data-d]')].map(el => ({ el, d: +el.dataset.d })); } };
+    return { bind(root) { layers = [...root.querySelectorAll('[data-d]')].map(el => ({ el, d: +el.dataset.d })); } };
   })();
 
   // ---------- Réglages ----------
@@ -272,38 +289,6 @@
     else { tip.style.left = Math.min(innerWidth - tip.offsetWidth - 8, r.left + r.width / 2 - tip.offsetWidth / 2) + 'px'; tip.style.top = (r.bottom + 8) + 'px'; }
   });
 
-  // ---------- Poussières de lumière ----------
-  const motes = (() => {
-    const cv = $('#motes'), cx = cv.getContext('2d');
-    let pts = [], kind = 'hogwarts', w = 0, h = 0;
-    const size = () => { w = cv.width = cv.clientWidth * devicePixelRatio; h = cv.height = cv.clientHeight * devicePixelRatio; };
-    addEventListener('resize', size);
-    pts = Array.from({ length: 44 }, () => ({ x: Math.random(), y: Math.random(), v: 0.0001 + Math.random() * 0.0003, r: 0.6 + Math.random() * 1.7, p: Math.random() * 6.28 }));
-    const sprite = {};
-    function dot(col) {
-      if (sprite[col]) return sprite[col];
-      const c = document.createElement('canvas'); c.width = c.height = 64;
-      const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-      gr.addColorStop(0, `rgba(${col},1)`); gr.addColorStop(.25, `rgba(${col},.45)`); gr.addColorStop(1, `rgba(${col},0)`);
-      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-      return (sprite[col] = c);
-    }
-    function frame() {
-      cx.clearRect(0, 0, w, h);
-      const img = dot(kind === 'hogwarts' ? '255,214,140' : kind === 'gta5' ? '255,196,130' : '255,150,205');
-      for (const q of pts) {
-        q.y -= q.v; q.p += 0.02; q.x += Math.sin(q.p) * 0.00025;
-        if (q.y < -0.02) { q.y = 1.02; q.x = Math.random(); }
-        cx.globalAlpha = Math.max(0, (0.25 + 0.4 * Math.sin(q.p * 1.7)) * (q.y < 0.3 ? q.y / 0.3 : 1));
-        const R = q.r * devicePixelRatio * 9;
-        cx.drawImage(img, q.x * w - R / 2, q.y * h - R / 2, R, R);
-      }
-      requestAnimationFrame(frame);
-    }
-    size(); frame();
-    return { mode: k => { kind = k; } };
-  })();
-
   // ---------- Mises à jour ----------
   let updTimer;
   async function pollUpdate(check) {
@@ -354,6 +339,7 @@
       toast('Le launcher ne répond pas. Relance Nox.', true);
       return;
     }
+    await probeCustom(state.games.map(g => g.id));
     current = (state.settings.lastGame && state.games.some(g => g.id === state.settings.lastGame)) ? state.settings.lastGame : state.games[0].id;
     await new Promise(r => setTimeout(r, Math.max(0, 1100 - (Date.now() - t0))));
     refresh();

@@ -1,0 +1,11 @@
+# Fins de ligne cohérentes et détection des langages par GitHub
+* text=auto
+*.ps1 text eol=crlf
+*.exe binary
+*.syso binary
+*.zip binary
+*.jpg binary
+*.png binary
+*.ico binary
+*.woff2 binary
+source/ui/fonts/** linguist-vendored

@@ -38,40 +38,40 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #app { position: relative; height: 100vh; overflow: hidden; }
 
 /* ---------- Décor ---------- */
-#hero { position: absolute; inset: 0; z-index: 0; overflow: hidden; }
-#hero .art { position: absolute; inset: -3%; transition: opacity 1.1s ease, transform 1.4s cubic-bezier(.2,.7,.2,1); }
-#hero .art.out { transform: scale(1.04); }
-#hero .art svg { width: 100%; height: 100%; display: block; }
-#hero .art g[data-d] { will-change: transform; }
-#hero .art.b { opacity: 0; }
-#motes { position: absolute; inset: 0; width: 100%; height: 100%; }
+#hero { position: absolute; inset: 0; z-index: 0; overflow: hidden; background: var(--bg); }
+#hero .scene { position: absolute; inset: -2%; transition: opacity 1s ease, transform 1.4s cubic-bezier(.2,.7,.2,1); }
+#hero .scene.out { transform: scale(1.03); }
+#hero .scene.b { opacity: 0; }
+.bgimg { position: absolute; inset: 0; background: center / cover no-repeat; will-change: transform; }
+.kb { animation: kb 50s ease-in-out infinite alternate; }
+@keyframes kb { from { scale: 1; } to { scale: 1.07; } }
+.bgimg.hogwarts { background-position: 62% 40%; filter: saturate(.95) brightness(.85); }
+.bgimg.gta5 { background-position: 85% 40%; filter: saturate(.9) brightness(.8); }
+.bgimg.gta6 { background-size: auto 118%; background-position: 12% 100%; filter: saturate(.95) brightness(.82); }
+.bgimg.blur { inset: -10%; filter: blur(60px) saturate(1.15) brightness(.55); }
+.amb { position: absolute; inset: 0; background: linear-gradient(180deg, #0c0b14, #07070d); }
+.amb.gta5 { background:
+  radial-gradient(48% 62% at 72% 44%, rgba(104,160,60,.32), transparent 70%),
+  radial-gradient(30% 40% at 86% 70%, rgba(40,80,24,.5), transparent 70%),
+  linear-gradient(180deg, #0c110a 0%, #07070d 100%); }
+.lines { position: absolute; inset: 0; opacity: .07;
+  background: repeating-radial-gradient(circle at 72% 44%, transparent 0 22px, rgba(170,230,120,.9) 22px 23px); 
+  -webkit-mask-image: radial-gradient(45% 60% at 72% 44%, #000, transparent); }
+.art-wrap { position: absolute; right: 7%; top: 12%; height: 54%; max-width: 40%; aspect-ratio: 1; display: grid; place-items: center; will-change: transform; }
+.art-wrap img { position: absolute; max-width: 100%; max-height: 100%; }
+.art-wrap .logo { filter: drop-shadow(0 30px 50px rgba(0,0,0,.65)); animation: float 9s ease-in-out infinite; }
+.art-wrap .glow { filter: blur(70px) saturate(1.6); opacity: .45; transform: scale(.9); }
+.art-wrap .poster { height: 100%; border-radius: 26px; box-shadow: 0 50px 100px -20px rgba(0,0,0,.8), 0 0 0 1px rgba(255,255,255,.1); animation: float 9s ease-in-out infinite; }
+@keyframes float { 50% { transform: translateY(-8px); } }
 #hero .shade {
   position: absolute; inset: 0;
   background:
-    linear-gradient(90deg, rgba(7,7,13,.94) 0%, rgba(7,7,13,.7) 26%, rgba(7,7,13,.2) 52%, rgba(7,7,13,0) 70%),
-    linear-gradient(180deg, rgba(7,7,13,.55) 0%, rgba(7,7,13,0) 14%, rgba(7,7,13,0) 46%, rgba(7,7,13,.85) 72%, var(--bg) 100%);
+    linear-gradient(90deg, rgba(7,7,13,.95) 0%, rgba(7,7,13,.82) 28%, rgba(7,7,13,.35) 55%, rgba(7,7,13,.05) 78%),
+    linear-gradient(180deg, rgba(7,7,13,.6) 0%, rgba(7,7,13,0) 16%, rgba(7,7,13,0) 44%, rgba(7,7,13,.86) 72%, var(--bg) 100%);
 }
-#hero .grain { position: absolute; inset: 0; opacity: .06; mix-blend-mode: overlay; pointer-events: none;
+#hero .vign { position: absolute; inset: 0; box-shadow: inset 0 0 180px rgba(0,0,0,.55); pointer-events: none; }
+#hero .grain { position: absolute; inset: 0; opacity: .05; mix-blend-mode: overlay; pointer-events: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
-
-.tw { animation: tw 4s ease-in-out infinite; }
-@keyframes tw { 0%,100% { opacity: .2; } 50% { opacity: 1; } }
-.win { animation: win 11s steps(1) infinite; }
-@keyframes win { 0%,100% { opacity: 1; } 61% { opacity: 1; } 62% { opacity: .15; } 79% { opacity: .9; } }
-.cloud { animation: cloud 120s linear infinite; }
-@keyframes cloud { from { transform: translateX(-220px); } to { transform: translateX(220px); } }
-.shoot { animation: shoot 11s ease-in infinite; opacity: 0; }
-@keyframes shoot { 0%, 84% { opacity: 0; transform: translate(560px, 60px); } 86% { opacity: 1; } 92% { opacity: 0; transform: translate(380px, 130px); } 100% { opacity: 0; transform: translate(380px, 130px); } }
-.ripple { animation: ripple 5s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
-@keyframes ripple { 50% { transform: scaleX(1.12); opacity: .7; } }
-.mist { animation: mist 18s ease-in-out infinite alternate; }
-@keyframes mist { to { transform: translateX(-60px); opacity: .6; } }
-.sway { animation: sway 6s ease-in-out infinite alternate; }
-@keyframes sway { from { transform: rotate(-1.6deg); } to { transform: rotate(1.8deg); } }
-.car { animation: car 9s linear infinite; }
-.car.l { animation-name: carl; } .car.r { animation-name: carr; }
-@keyframes carl { from { transform: translateX(1700px); } to { transform: translateX(-80px); } }
-@keyframes carr { from { transform: translateX(-80px); } to { transform: translateX(1700px); } }
 
 /* ---------- Barre de titre ---------- */
 #titlebar {
@@ -127,8 +127,8 @@ body:not(.native) .win-only { display: none; }
 /* ---------- Contenu ---------- */
 #main { position: absolute; z-index: 2; top: var(--bar); left: var(--rail); right: 0; bottom: 0; display: flex; flex-direction: column; padding: 0 52px 0 48px; }
 
-#game { padding-top: 8vh; max-width: 980px; }
-h1.long { font-size: clamp(36px, 4.8vw, 60px); }
+#game { padding-top: 7vh; max-width: 560px; }
+h1.long { font-size: clamp(36px, 4.6vw, 62px); }
 .eyebrow { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: 11.5px; font-weight: 600; letter-spacing: .3em; text-transform: uppercase; color: var(--accent); }
 .eyebrow::before { content: ""; width: 26px; height: 1px; background: var(--accent); }
 .eyebrow b { color: var(--muted); font-weight: 500; letter-spacing: .22em; }
@@ -139,9 +139,14 @@ h1 {
 h1 .w { background: linear-gradient(180deg, #fffaf0 35%, #cbc2ab); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: none; padding-bottom: .06em; }
 h1 .w { display: inline-block; opacity: 0; transform: translateY(14px); animation: rise .7s cubic-bezier(.2,.7,.2,1) forwards; }
 @keyframes rise { to { opacity: 1; transform: none; } }
+h1.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+#g-logo img { display: block; max-width: 100%; filter: drop-shadow(0 12px 34px rgba(0,0,0,.65)); animation: rise .8s cubic-bezier(.2,.7,.2,1) backwards; }
+.game-logo.hogwarts { width: 520px; }
+.game-logo.gta5 { height: 190px; }
+.game-logo.gta6 { height: 180px; }
 .lede { margin: 14px 0 0; font-family: Cormorant; font-style: italic; font-weight: 500; font-size: 22px; color: var(--muted); }
 
-#checks { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; }
+#checks { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 24px; }
 .check {
   display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 6px 0 14px; border-radius: 12px;
   background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(12px);
