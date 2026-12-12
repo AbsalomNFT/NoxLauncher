@@ -581,7 +581,7 @@ func api(addr string) http.Handler {
 func main() {
 	updated := len(os.Args) > 1 && os.Args[1] == "--updated"
 	ok := singleInstance()
-	for i := 0; !ok && updated && i < 20; i++ { // l'ancienne version se ferme
+	for i := 0; !ok && updated && i < 60; i++ { // l'ancienne version se ferme (15 s max)
 		time.Sleep(250 * time.Millisecond)
 		ok = singleInstance()
 	}

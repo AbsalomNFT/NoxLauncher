@@ -161,9 +161,20 @@ func fileVersion(path string) string {
 
 // ---- Instance unique ----
 
+// singleInstance prend le verrou « une seule copie de Nox ». Si une autre copie
+// le tient déjà, on rend aussitôt notre poignée : sinon le verrou resterait
+// en vie après la fermeture de l'autre copie (cas du redémarrage après une
+// mise à jour, où la nouvelle version attend que l'ancienne se ferme).
 func singleInstance() bool {
-	_, _, err := pCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(u16(`Local\NoxLauncher.AbsalomStudio`))))
-	return err != syscall.Errno(183) // ERROR_ALREADY_EXISTS
+	h, _, err := pCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(u16(`Local\NoxLauncher.AbsalomStudio`))))
+	if h == 0 {
+		return true
+	}
+	if err == syscall.Errno(183) { // ERROR_ALREADY_EXISTS
+		syscall.CloseHandle(syscall.Handle(h))
+		return false
+	}
+	return true
 }
 
 func focusExisting(title string) {
