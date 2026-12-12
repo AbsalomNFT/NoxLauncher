@@ -1,0 +1,279 @@
+//go:build windows
+
+package main
+
+import (
+	"encoding/base64"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"unicode/utf16"
+	"unsafe"
+)
+
+var (
+	kernel32 = syscall.NewLazyDLL("kernel32.dll")
+	user32   = syscall.NewLazyDLL("user32.dll")
+
+	pCreateMutexW      = kernel32.NewProc("CreateMutexW")
+	pGetLogicalDrives  = kernel32.NewProc("GetLogicalDrives")
+	pGetDriveTypeW     = kernel32.NewProc("GetDriveTypeW")
+	pExpandEnvStringsW = kernel32.NewProc("ExpandEnvironmentStringsW")
+
+	pMessageBoxW         = user32.NewProc("MessageBoxW")
+	pFindWindowW         = user32.NewProc("FindWindowW")
+	pShowWindow          = user32.NewProc("ShowWindow")
+	pSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	pGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
+	pGetDpiForSystem     = user32.NewProc("GetDpiForSystem")
+	pSystemParametersW   = user32.NewProc("SystemParametersInfoW")
+)
+
+const (
+	createNoWindow = 0x08000000
+	keyWow64_64    = 0x0100
+	keyWow64_32    = 0x0200
+)
+
+func u16(s string) *uint16 { p, _ := syscall.UTF16PtrFromString(s); return p }
+
+// ---- Registre ----
+
+func expandEnv(s string) string {
+	if !strings.Contains(s, "%") {
+		return s
+	}
+	buf := make([]uint16, 1024)
+	n, _, _ := pExpandEnvStringsW.Call(uintptr(unsafe.Pointer(u16(s))), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 || int(n) > len(buf) {
+		return s
+	}
+	return syscall.UTF16ToString(buf)
+}
+
+func regGet(hive, path, name string) string {
+	var root syscall.Handle
+	var flags uint32
+	switch hive {
+	case "HKCU":
+		root = syscall.HKEY_CURRENT_USER
+	case "HKCR":
+		root = syscall.HKEY_CLASSES_ROOT
+	case "HKLM":
+		root, flags = syscall.HKEY_LOCAL_MACHINE, keyWow64_64
+	case "HKLM32":
+		root, flags = syscall.HKEY_LOCAL_MACHINE, keyWow64_32
+	default:
+		return ""
+	}
+	var h syscall.Handle
+	if syscall.RegOpenKeyEx(root, u16(path), 0, syscall.KEY_READ|flags, &h) != nil {
+		return ""
+	}
+	defer syscall.RegCloseKey(h)
+	var np *uint16
+	if name != "" {
+		np = u16(name)
+	}
+	var typ, size uint32
+	if syscall.RegQueryValueEx(h, np, nil, &typ, nil, &size) != nil || size < 2 || size > 1<<16 {
+		return ""
+	}
+	buf := make([]uint16, size/2+1)
+	if syscall.RegQueryValueEx(h, np, nil, &typ, (*byte)(unsafe.Pointer(&buf[0])), &size) != nil {
+		return ""
+	}
+	if typ != syscall.REG_SZ && typ != syscall.REG_EXPAND_SZ {
+		return ""
+	}
+	s := syscall.UTF16ToString(buf)
+	if typ == syscall.REG_EXPAND_SZ {
+		s = expandEnv(s)
+	}
+	return strings.TrimSpace(s)
+}
+
+// ---- Disques ----
+
+var (
+	drivesOnce sync.Once
+	drives     []string
+)
+
+func fixedDrives() []string {
+	drivesOnce.Do(func() {
+		mask, _, _ := pGetLogicalDrives.Call()
+		for i := 0; i < 26; i++ {
+			if mask&(1<<uint(i)) == 0 {
+				continue
+			}
+			root := string(rune('A'+i)) + `:\`
+			t, _, _ := pGetDriveTypeW.Call(uintptr(unsafe.Pointer(u16(root))))
+			if t == 3 { // DRIVE_FIXED
+				drives = append(drives, root)
+			}
+		}
+	})
+	return drives
+}
+
+// ---- Instance unique ----
+
+func singleInstance() bool {
+	_, _, err := pCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(u16(`Local\NoxLauncher.AbsalomStudio`))))
+	return err != syscall.Errno(183) // ERROR_ALREADY_EXISTS
+}
+
+func focusExisting(title string) {
+	h, _, _ := pFindWindowW.Call(0, uintptr(unsafe.Pointer(u16(title))))
+	if h != 0 {
+		pShowWindow.Call(h, 9) // SW_RESTORE
+		pSetForegroundWindow.Call(h)
+	}
+}
+
+func alert(title, text string) {
+	pMessageBoxW.Call(0, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16(title))), 0x30|0x40000)
+}
+
+// ---- Fenêtre (Edge en mode application) ----
+
+var (
+	winMu  sync.Mutex
+	winCmd *exec.Cmd
+)
+
+func findBrowser() string {
+	for _, exe := range []string{"msedge.exe", "chrome.exe"} {
+		for _, hive := range []string{"HKLM32", "HKLM", "HKCU"} {
+			if p := regGet(hive, `SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\`+exe, ""); p != "" && exists(strings.Trim(p, `"`)) {
+				return strings.Trim(p, `"`)
+			}
+		}
+		for _, env := range []string{"ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"} {
+			base := os.Getenv(env)
+			if base == "" {
+				continue
+			}
+			var p string
+			if exe == "msedge.exe" {
+				p = filepath.Join(base, "Microsoft", "Edge", "Application", exe)
+			} else {
+				p = filepath.Join(base, "Google", "Chrome", "Application", exe)
+			}
+			if exists(p) {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+// workArea renvoie la zone de travail (sans la barre des tâches) en pixels
+// indépendants de la résolution.
+func workArea() (x, y, w, h int) {
+	var r struct{ L, T, R, B int32 }
+	ok, _, _ := pSystemParametersW.Call(0x0030, 0, uintptr(unsafe.Pointer(&r)), 0) // SPI_GETWORKAREA
+	if ok == 0 {
+		cw, _, _ := pGetSystemMetrics.Call(0)
+		ch, _, _ := pGetSystemMetrics.Call(1)
+		r.R, r.B = int32(cw), int32(ch)
+	}
+	scale := 1.0
+	if pGetDpiForSystem.Find() == nil {
+		if d, _, _ := pGetDpiForSystem.Call(); d > 0 {
+			scale = float64(d) / 96
+		}
+	}
+	return int(float64(r.L) / scale), int(float64(r.T) / scale), int(float64(r.R-r.L) / scale), int(float64(r.B-r.T) / scale)
+}
+
+func openWindow(url string, w, h int) func() {
+	br := findBrowser()
+	if br == "" {
+		alert(appName, "Microsoft Edge est introuvable : le launcher va s'ouvrir dans ton navigateur par défaut.")
+		openURL(url)
+		return nil
+	}
+	ax, ay, aw, ah := workArea()
+	if aw > 0 && w > aw-32 {
+		w = aw - 32
+	}
+	if ah > 0 && h > ah-32 {
+		h = ah - 32
+	}
+	x, y := ax+(aw-w)/2, ay+(ah-h)/2
+	profile := filepath.Join(os.Getenv("LOCALAPPDATA"), "NoxLauncher", "Fenetre")
+	_ = os.MkdirAll(profile, 0o755)
+	cmd := exec.Command(br,
+		"--app="+url,
+		"--user-data-dir="+profile,
+		"--window-size="+strconv.Itoa(w)+","+strconv.Itoa(h),
+		"--window-position="+strconv.Itoa(x)+","+strconv.Itoa(y),
+		"--no-first-run", "--no-default-browser-check", "--disable-extensions",
+		"--disable-sync", "--hide-crash-restore-bubble", "--disable-background-networking",
+		"--disable-features=Translate,msEdgeSidebarV2,msHubApps,msUndersideButton,EdgeCollections,msImplicitSignin",
+	)
+	if err := cmd.Start(); err != nil {
+		alert(appName, "Impossible d'ouvrir la fenêtre : "+err.Error())
+		openURL(url)
+		return nil
+	}
+	winMu.Lock()
+	winCmd = cmd
+	winMu.Unlock()
+	return func() { _ = cmd.Wait() }
+}
+
+func closeWindow() {
+	winMu.Lock()
+	defer winMu.Unlock()
+	if winCmd != nil && winCmd.Process != nil {
+		_ = winCmd.Process.Kill()
+	}
+}
+
+// ---- Ouvrir des choses ----
+
+func quiet(cmd *exec.Cmd) *exec.Cmd {
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+	return cmd
+}
+
+func openURL(u string) {
+	_ = quiet(exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", u)).Start()
+}
+func openFolder(p string) { _ = exec.Command("explorer.exe", p).Start() }
+func openFile(p string)   { _ = exec.Command("notepad.exe", p).Start() }
+
+// pickFile ouvre la boîte « Ouvrir » de Windows (au premier plan).
+func pickFile(title, filter string) (string, error) {
+	esc := func(s string) string { return strings.ReplaceAll(s, "'", "''") }
+	ps := `[Console]::OutputEncoding=[Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.Application]::EnableVisualStyles()
+$o = New-Object System.Windows.Forms.Form -Property @{TopMost=$true; ShowInTaskbar=$false; StartPosition='CenterScreen'; Width=1; Height=1; Opacity=0}
+$o.Show(); $o.Activate()
+$d = New-Object System.Windows.Forms.OpenFileDialog
+$d.Title = '` + esc(title) + `'
+$d.Filter = '` + esc(filter) + `'
+$d.CheckFileExists = $true
+if ($d.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }
+$o.Close()`
+	u := utf16.Encode([]rune(ps))
+	b := make([]byte, len(u)*2)
+	for i, c := range u {
+		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
+	}
+	cmd := quiet(exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass",
+		"-EncodedCommand", base64.StdEncoding.EncodeToString(b)))
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}

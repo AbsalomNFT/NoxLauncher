@@ -1,0 +1,42 @@
+name: Publier une version
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Outils Windows (MinGW-w64)
+        run: sudo apt-get update -q && sudo apt-get install -y -q mingw-w64
+
+      - name: Compiler NoxLauncher.exe
+        working-directory: source
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NUM="${VERSION%%-*}"
+          IFS=. read -r MA MI PA <<< "$NUM"
+          unzip -q -o native.zip
+          sed -e "s/1,0,0,0/${MA:-0},${MI:-0},${PA:-0},0/g" -e "s/\"1\.0\.0\"/\"${VERSION}\"/g" build/nox.rc > build/release.rc
+          (cd build && x86_64-w64-mingw32-windres -c 65001 -O coff -i release.rc -o ../rsrc_windows_amd64.syso)
+          CGO_ENABLED=1 GOOS=windows GOARCH=amd64 \
+          CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++ \
+            go build -trimpath -ldflags "-H windowsgui -s -w -X main.appVersion=${VERSION}" -o ../NoxLauncher.exe .
+          cd .. && sha256sum NoxLauncher.exe > NoxLauncher.exe.sha256 && cat NoxLauncher.exe.sha256
+
+      - name: Créer la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" NoxLauncher.exe NoxLauncher.exe.sha256 \
+            --title "Nox Launcher $GITHUB_REF_NAME" --generate-notes

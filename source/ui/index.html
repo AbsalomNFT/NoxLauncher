@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Nox Launcher</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app" class="booting">
+  <div id="hero" aria-hidden="true"><div class="art a"></div><div class="art b"></div><canvas id="motes"></canvas><div class="shade"></div><div class="grain"></div></div>
+
+  <!-- Barre de titre intégrée -->
+  <header id="titlebar" data-drag>
+    <div class="tb-brand" data-drag>
+      <svg class="tb-mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#nox-mark"/></svg>
+      <span class="tb-name">NOX</span><span class="tb-sub">LAUNCHER</span>
+      <span class="tb-by">Absalom Studio</span>
+    </div>
+    <div class="tb-tools">
+      <button class="upd" id="upd" hidden><i></i><span></span></button>
+      <button class="tb-btn" id="rescan" data-tip="Réanalyser l'ordinateur (F5)">
+        <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button class="tb-btn" id="open-settings" data-tip="Réglages">
+        <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="16" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="10" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      </button>
+      <i class="tb-sep win-only"></i>
+      <button class="tb-btn win-only" id="win-min" aria-label="Réduire">
+        <svg viewBox="0 0 24 24"><path d="M6 12.5h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      </button>
+      <button class="tb-btn close win-only" id="win-close" aria-label="Fermer">
+        <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <aside id="rail">
+    <nav id="games"></nav>
+  </aside>
+
+  <main id="main">
+    <section id="game">
+      <p class="eyebrow" id="g-eyebrow"></p>
+      <h1 id="g-title"></h1>
+      <p class="lede" id="g-sub"></p>
+      <div id="checks"></div>
+    </section>
+
+    <section id="servers">
+      <h2><span id="srv-count">Serveurs</span><i></i></h2>
+      <div id="server-list"></div>
+    </section>
+
+    <footer id="foot">
+      <span id="foot-left"></span>
+      <span id="foot-right"></span>
+    </footer>
+  </main>
+
+  <div id="drawer" hidden>
+    <div class="drawer-veil" data-close></div>
+    <div class="drawer-panel" role="dialog" aria-label="Réglages">
+      <header>
+        <h3>Réglages</h3>
+        <button class="tb-btn" data-close aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+      </header>
+      <p class="drawer-lede">Nox retrouve tout seul tes jeux et leurs clients multijoueurs. Si un emplacement est faux, change-le ici.</p>
+      <div id="paths"></div>
+      <div class="opt">
+        <label class="switch"><input type="checkbox" id="close-on-launch"><i></i></label>
+        <div><b>Fermer Nox au lancement</b><small>Le launcher se ferme dès que le jeu démarre.</small></div>
+      </div>
+      <div class="opt">
+        <button class="mini" id="edit-servers">Modifier la liste des serveurs</button>
+        <small id="servers-file"></small>
+      </div>
+      <div class="opt">
+        <div style="flex:1"><b>Version <span id="ver"></span></b><small id="upd-status">Les mises à jour s'installent toutes seules.</small></div>
+        <button class="mini" id="upd-check">Vérifier</button>
+      </div>
+      <p class="about" id="about"></p>
+    </div>
+  </div>
+
+  <div id="launch" hidden>
+    <div class="launch-box">
+      <div class="orb"><i></i><i></i><i></i><b></b></div>
+      <p class="launch-kicker">Connexion à</p>
+      <p id="launch-title">Connexion…</p>
+      <small id="launch-sub"></small>
+    </div>
+  </div>
+
+  <div id="splash">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><use href="#nox-mark"/></svg>
+    <span>NOX</span>
+  </div>
+
+  <div id="toasts"></div>
+</div>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <linearGradient id="g-silver" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7f2e6"/><stop offset="1" stop-color="#b9b3c8"/>
+    </linearGradient>
+    <symbol id="nox-mark" viewBox="0 0 64 64">
+      <circle cx="32" cy="32" r="29" fill="none" stroke="url(#g-silver)" stroke-width="1.4" opacity=".5"/>
+      <path d="M39 13a20 20 0 1 0 12 30A16 16 0 0 1 39 13Z" fill="url(#g-silver)"/>
+      <path d="M44 20l1.3 3.2 3.2 1.3-3.2 1.3L44 29l-1.3-3.2-3.2-1.3 3.2-1.3Z" fill="#f7f2e6"/>
+      <circle cx="49.5" cy="15" r="1" fill="#f7f2e6" opacity=".8"/>
+    </symbol>
+    <symbol id="crest" viewBox="0 0 80 92">
+      <path d="M40 2 74 12v30c0 22-15 38-34 48C21 80 6 64 6 42V12Z" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M40 8 68 16.5V42c0 18.5-12 32-28 41C24 74 12 60.5 12 42V16.5Z" fill="currentColor" opacity=".08"/>
+    </symbol>
+  </defs>
+</svg>
+<script src="art.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+{
+  "remote": "https://raw.githubusercontent.com/AbsalomNFT/NoxLauncher/main/servers.json",
+  "servers": [
+    {
+      "id": "lumos",
+      "game": "hogwarts",
+      "name": "Lumos RP",
+      "tagline": "Poudlard · 1892",
+      "description": "Un serveur roleplay sérieux dans le monde des sorciers de la fin du XIXᵉ siècle. Météo vivante, besoins, garde-robe, journal, bourse et papiers du Ministère.",
+      "address": "127.0.0.1:27020",
+      "password": "",
+      "status": "open",
+      "tags": ["Roleplay", "1892", "Arcane MP"],
+      "discord": "",
+      "website": "",
+      "featured": true
+    },
+    {
+      "id": "gta6-rp",
+      "game": "gta6",
+      "name": "Projet GTA VI RP",
+      "tagline": "En préparation",
+      "description": "Le prochain serveur d'Absalom Studio. Ouverture dès qu'une plateforme roleplay existera pour GTA VI sur PC.",
+      "address": "",
+      "status": "soon",
+      "tags": ["Roleplay", "GTA VI"]
+    }
+  ]
+}

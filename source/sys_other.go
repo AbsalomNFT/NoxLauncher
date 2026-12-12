@@ -1,0 +1,36 @@
+//go:build !windows
+
+package main
+
+// Version de test (Linux) : pas de registre, la fenêtre est ouverte à la main.
+
+import (
+	"fmt"
+	"os"
+)
+
+func regGet(hive, path, name string) string { return "" }
+func fixedDrives() []string {
+	if d := os.Getenv("NOX_FAKE_DRIVE"); d != "" {
+		return []string{d}
+	}
+	return nil
+}
+func singleInstance() bool                 { return true }
+func focusExisting(title string)           {}
+func alert(title, text string)             { fmt.Println(title+":", text) }
+func openURL(u string)                     { fmt.Println("open url", u) }
+func openFolder(p string)                  { fmt.Println("open folder", p) }
+func openFile(p string)                    { fmt.Println("open file", p) }
+func closeWindow()                         {}
+func pickFile(t, f string) (string, error) { return os.Getenv("NOX_PICK"), nil }
+
+var nativeUp bool
+
+func nativeWindow(url string, w, h int) bool { return false }
+func nativeClose()                           {}
+
+func openWindow(url string, w, h int) func() {
+	fmt.Println("URL", url)
+	return nil
+}

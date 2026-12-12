@@ -1,0 +1,9 @@
+# Exécutable compilé (publié dans les releases GitHub)
+/NoxLauncher.exe
+*.old
+*.new
+*.new.version
+*.download
+# En-têtes décompressés de native.zip
+/source/native/
+/source/build/release.rc

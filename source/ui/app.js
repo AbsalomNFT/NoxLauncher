@@ -1,0 +1,364 @@
+(function () {
+  'use strict';
+  const token = location.hash.slice(1);
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const native = typeof window.noxWin === 'function';
+  if (native) document.body.classList.add('native');
+
+  async function call(path, body) {
+    const r = await fetch('/api/' + path, {
+      method: 'POST',
+      headers: { 'X-Nox': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Erreur inattendue.');
+    return j;
+  }
+
+  // Battement de cœur (utile seulement en mode de secours Edge).
+  if (!native) {
+    setInterval(() => call('ping').catch(() => {}), 2000);
+    call('ping').catch(() => {});
+    addEventListener('pagehide', () => navigator.sendBeacon('/api/bye', new Blob([token], { type: 'text/plain' })));
+  }
+
+  // ---------- Barre de titre ----------
+  document.addEventListener('mousedown', e => {
+    if (!native || e.button !== 0) return;
+    if (e.target.closest('[data-drag]') && !e.target.closest('button')) { e.preventDefault(); window.noxWin('drag'); }
+  });
+  $('#win-min').onclick = () => native && window.noxWin('min');
+  $('#win-close').onclick = () => native ? window.noxWin('close') : call('quit');
+
+  const ICON = {
+    ok: '<svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    miss: '<svg viewBox="0 0 16 16"><path d="M8 4v5M8 11.6v.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+    soon: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 5.6V8l1.6 1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+    folder: '<svg viewBox="0 0 16 16"><path d="M2 4.5h4l1.4 1.5H14v6.5H2Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+    play: '<svg viewBox="0 0 16 16"><path d="M4.5 2.8v10.4L13 8Z" fill="currentColor"/></svg>',
+    discord: '<svg viewBox="0 0 16 16"><path d="M5 4.5C6 4 7 3.8 8 3.8s2 .2 3 .7c1.2 1.6 1.8 3.5 1.7 6.1-.9.7-1.8 1-2.6 1.2l-.6-1M5.9 10.8l-.6 1c-.8-.2-1.7-.5-2.6-1.2-.1-2.6.5-4.5 1.7-6.1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="6.2" cy="8.3" r="1" fill="currentColor"/><circle cx="9.8" cy="8.3" r="1" fill="currentColor"/></svg>',
+    web: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2.6 8h10.8M8 2.4c1.8 1.6 1.8 9.6 0 11.2M8 2.4c-1.8 1.6-1.8 9.6 0 11.2" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>',
+  };
+  const MONO = { hogwarts: 'HL', gta5: 'V', gta6: 'VI' };
+  const PLATFORM = { hogwarts: 'Arcane MP', gta5: 'FiveM', gta6: 'à venir' };
+  const SUB = { hogwarts: 'Le monde des sorciers, à plusieurs.', gta5: 'Los Santos, en roleplay.', gta6: 'Leonida vous attend, bientôt.' };
+  const art = {};
+  const getArt = id => art[id] || (art[id] = (window.NoxArt[id] || window.NoxArt.hogwarts)());
+
+  let state = null, current = null, artFlip = false;
+
+  function toast(msg, err) {
+    const t = document.createElement('div');
+    t.className = 'toast' + (err ? ' err' : '');
+    t.textContent = msg;
+    $('#toasts').appendChild(t);
+    setTimeout(() => { t.style.transition = '.3s'; t.style.opacity = '0'; }, err ? 6000 : 3200);
+    setTimeout(() => t.remove(), err ? 6400 : 3600);
+  }
+
+  function ago(ts) {
+    if (!ts) return '';
+    const s = Date.now() / 1000 - ts;
+    if (s < 3600) return 'il y a quelques minutes';
+    if (s < 86400) return `il y a ${Math.round(s / 3600)} h`;
+    const d = Math.round(s / 86400);
+    return d === 1 ? 'hier' : `il y a ${d} jours`;
+  }
+
+  // ---------- Rail ----------
+  function renderRail() {
+    $('#games').innerHTML = state.games.map(g => {
+      const pip = g.soon ? 'soon' : (g.ready ? 'ok' : 'miss');
+      const tip = g.soon ? `${g.name} · bientôt` : g.ready ? `${g.name} · prêt` : `${g.name} · ${g.client.name} manquant`;
+      return `<button class="game-btn${g.id === current ? ' on' : ''}" data-game="${g.id}" data-tip="${esc(tip)}">
+        <i class="pip ${pip}"></i></button>`;
+    }).join('');
+  }
+
+  // ---------- Jeu ----------
+  function check(cls, icon, title, sub, acts, tipPath) {
+    return `<div class="check ${cls}"><i class="ico">${ICON[icon]}</i><div class="txt"><b>${title}</b><small${tipPath ? ` title="${esc(tipPath)}"` : ''}><bdi>${sub}</bdi></small></div>${acts ? `<div class="acts">${acts}</div>` : ''}</div>`;
+  }
+  const folderBtn = p => `<button class="mini icon" data-act="folder" data-path="${esc(p)}" data-tip="Ouvrir le dossier">${ICON.folder}</button>`;
+
+  function checksHTML(g) {
+    let a, b;
+    if (g.soon) {
+      a = check('soon', 'soon', esc(g.short), 'Pas encore sorti sur PC');
+      b = check('soon', 'soon', `${esc(g.client.name)} ?`, 'Plateforme pas encore annoncée');
+      return a + b;
+    }
+    if (g.game.found) a = check('', 'ok', `${esc(g.short)} <span style="color:var(--muted);font-weight:500">· ${esc(g.game.source)}</span>`, esc(g.game.path), folderBtn(g.game.path), g.game.path);
+    else if (g.client.found) a = check('soft', 'miss', `${esc(g.short)} non détecté`, `${esc(g.client.name)} le cherchera lui-même`, `<button class="mini" data-act="locate" data-kind="game">Localiser</button>`);
+    else a = check('miss', 'miss', `${esc(g.short)} non détecté`, 'Installé ailleurs ? Indique où.', `<button class="mini" data-act="locate" data-kind="game">Localiser</button>`);
+    const c = g.client;
+    if (c.found) b = check('', 'ok', `${esc(c.name)} <span style="color:var(--muted);font-weight:500">· prêt</span>`, esc(c.path), folderBtn(c.path), c.path);
+    else b = check('miss', 'miss', `${esc(c.name)} introuvable`, 'Nécessaire pour rejoindre les serveurs',
+      `${c.installUrl ? `<button class="mini accent" data-act="url" data-url="${esc(c.installUrl)}">Installer</button>` : ''}<button class="mini" data-act="locate" data-kind="client">Localiser</button>`);
+    return a + b;
+  }
+
+  function serverHTML(s, g, i, compact) {
+    const status = g.soon ? 'soon' : (s.status || 'open');
+    const label = { open: 'Ouvert', soon: 'Bientôt', maintenance: 'Maintenance', closed: 'Fermé' }[status] || status;
+    const initial = (s.name || '?').replace(/[^A-Za-zÀ-ÿ]/g, '').charAt(0).toUpperCase();
+    let btn;
+    if (status !== 'open') btn = `<button class="play" disabled>${status === 'soon' ? 'BIENTÔT' : 'FERMÉ'}</button>`;
+    else if (!g.client.found) btn = `<button class="play alt" data-act="url" data-url="${esc(g.client.installUrl)}">Installer ${esc(g.client.name)}</button>`;
+    else btn = `<button class="play" data-act="play" data-server="${esc(s.id)}">${ICON.play}JOUER</button>`;
+    const links = [
+      s.discord ? `<span class="chip link" data-act="url" data-url="${esc(s.discord)}">${ICON.discord}Discord</span>` : '',
+      s.website ? `<span class="chip link" data-act="url" data-url="${esc(s.website)}">${ICON.web}Site</span>` : '',
+    ].join('');
+    const last = (state.settings.played || {})[s.id];
+    const sub = status === 'open'
+      ? `<div class="sub"><span>${last ? 'Dernière visite ' + ago(last) : 'Jamais visité'}</span>${s.address ? `<code>${esc(s.address)}</code>` : ''}</div>` : '';
+    return `<article class="srv${compact ? ' compact' : ''}" style="animation-delay:${0.08 * i}s">
+      <div class="crest"><svg viewBox="0 0 80 92"><use href="#crest"/></svg><span>${esc(initial)}</span></div>
+      <div class="info">
+        <div class="name"><b>${esc(s.name)}</b>${s.tagline ? `<span class="tagline">${esc(s.tagline)}</span>` : ''}</div>
+        ${s.description ? `<p>${esc(s.description)}</p>` : ''}
+        <div class="meta"><span class="chip status ${status}">${esc(label)}</span>${(s.tags || []).map(t => `<span class="chip">${esc(t)}</span>`).join('')}${links}</div>
+      </div>
+      <div class="side">${btn}${sub}</div>
+    </article>`;
+  }
+
+  function titleHTML(name) {
+    return name.split(' ').map((w, i) => `<span class="w" style="animation-delay:${0.06 + i * 0.07}s">${esc(w)}</span>`).join(' ');
+  }
+
+  function renderGame(animate) {
+    const g = state.games.find(x => x.id === current) || state.games[0];
+    document.documentElement.dataset.game = g.id;
+    const apply = () => {
+      $('#g-eyebrow').innerHTML = `${esc(g.short)} <b>· ${esc(PLATFORM[g.id] || g.client.name)}</b>`;
+      $('#g-title').innerHTML = titleHTML(g.name);
+      $('#g-title').classList.toggle('long', g.name.length > 17);
+      $('#g-sub').textContent = SUB[g.id] || '';
+      $('#checks').innerHTML = checksHTML(g);
+      const list = g.servers.slice().sort((a, b) => (b.featured | 0) - (a.featured | 0));
+      $('#srv-count').textContent = list.length > 1 ? `Serveurs · ${list.length}` : list.length ? 'Serveur' : 'Serveurs';
+      $('#server-list').innerHTML = list.length
+        ? list.map((s, i) => serverHTML(s, g, i, i > 0)).join('')
+        : `<div class="empty"><div class="crest"><svg viewBox="0 0 80 92"><use href="#crest"/></svg></div><div><b>Aucun serveur pour l'instant</b>Les serveurs ${esc(g.short)} d'Absalom Studio apparaîtront ici.</div></div>`;
+    };
+    if (animate) {
+      document.body.classList.add('swap');
+      setTimeout(() => { apply(); document.body.classList.remove('swap'); }, 190);
+    } else apply();
+    setArt(g.id, animate);
+    motes.mode(g.id);
+  }
+
+  function setArt(id, animate) {
+    const a = $('#hero .art.a'), b = $('#hero .art.b');
+    if (!animate) { a.innerHTML = getArt(id); a.style.opacity = 1; b.style.opacity = 0; artFlip = false; parallax.bind(a); return; }
+    const show = artFlip ? a : b, hide = artFlip ? b : a;
+    show.innerHTML = getArt(id);
+    show.classList.add('out');
+    requestAnimationFrame(() => { show.style.opacity = 1; show.classList.remove('out'); hide.style.opacity = 0; });
+    artFlip = !artFlip;
+    parallax.bind(show);
+    setTimeout(() => { if (hide.style.opacity === '0') hide.innerHTML = ''; }, 1200);
+  }
+
+  function select(id) {
+    if (id === current) return;
+    current = id;
+    renderRail();
+    renderGame(true);
+    call('settings', { lastGame: id }).catch(() => {});
+  }
+
+  // ---------- Parallaxe ----------
+  const parallax = (() => {
+    let layers = [], tx = 0, ty = 0, x = 0, y = 0;
+    addEventListener('mousemove', e => { tx = e.clientX / innerWidth - 0.5; ty = e.clientY / innerHeight - 0.5; });
+    document.addEventListener('mouseleave', () => { tx = 0; ty = 0; });
+    (function loop() {
+      x += (tx - x) * 0.06; y += (ty - y) * 0.06;
+      for (const l of layers) l.el.style.transform = `translate(${(-x * l.d * 1.6).toFixed(2)}px, ${(-y * l.d * 0.8).toFixed(2)}px)`;
+      requestAnimationFrame(loop);
+    })();
+    return { bind(root) { layers = [...root.querySelectorAll('g[data-d]')].map(el => ({ el, d: +el.dataset.d })); } };
+  })();
+
+  // ---------- Réglages ----------
+  function renderSettings() {
+    $('#paths').innerHTML = state.games.map(g => {
+      const row = (label, kind, f) => `<div class="prow"><label>${label}</label>
+        <div style="min-width:0">${g.soon ? '<code class="soon">Pas encore disponible</code>' : f.found ? `<code title="${esc(f.path)}"><bdi>${esc(f.path)}</bdi></code><span class="src">${esc(f.source)}</span>` : '<code class="none">Non trouvé</code>'}</div>
+        <div class="acts">${g.soon ? '' : `<button class="mini" data-act="locate" data-game="${g.id}" data-kind="${kind}">Changer</button>`}${f.source === 'Choisi à la main' ? `<button class="mini" data-act="forget" data-game="${g.id}" data-kind="${kind}" data-tip="Revenir à la détection automatique">Auto</button>` : ''}</div></div>`;
+      return `<div class="pgame"><h4>${esc(g.name)}</h4>${row('Jeu', 'game', g.game)}${row(esc(g.client.name), 'client', g.client)}</div>`;
+    }).join('');
+    $('#close-on-launch').checked = !!state.settings.closeOnLaunch;
+    $('#servers-file').textContent = state.serversFile;
+    $('#about').innerHTML = `${esc(state.app)} ${esc(state.version)} · ${esc(state.studio)}<br>Tes réglages restent sur cet ordinateur.`;
+  }
+
+  // ---------- Actions ----------
+  async function act(el) {
+    const a = el.dataset.act;
+    try {
+      if (a === 'url') await call('open', { what: 'url', url: el.dataset.url });
+      else if (a === 'folder') await call('open', { what: 'folder', path: el.dataset.path });
+      else if (a === 'locate') {
+        const r = await call('locate', { game: el.dataset.game || current, kind: el.dataset.kind });
+        if (r.path) { state = r.state; refresh(); toast('Emplacement enregistré.'); }
+      } else if (a === 'forget') {
+        state = await call('forget', { game: el.dataset.game, kind: el.dataset.kind });
+        refresh();
+      } else if (a === 'play') {
+        const g = state.games.find(x => x.id === current);
+        const s = g.servers.find(x => x.id === el.dataset.server);
+        document.querySelector('.launch-kicker').textContent = 'Connexion à';
+        $('#launch-title').textContent = s.name;
+        $('#launch-sub').textContent = `Ouverture de ${g.client.name}…`;
+        $('#launch').hidden = false;
+        const r = await call('play', { server: s.id });
+        state.settings.played = Object.assign({}, state.settings.played, { [s.id]: Math.floor(Date.now() / 1000) });
+        $('#launch-sub').textContent = r.close ? 'Bon jeu ! Nox s\'éteint.' : 'Bon jeu !';
+        if (!r.close) setTimeout(() => { $('#launch').hidden = true; renderGame(false); }, 3500);
+      }
+    } catch (e) {
+      $('#launch').hidden = true;
+      toast(e.message, true);
+    }
+  }
+
+  function refresh() {
+    renderRail();
+    renderGame(false);
+    renderSettings();
+    $('#foot-left').textContent = `© ${new Date().getFullYear()} ${state.studio}`;
+    $('#foot-right').textContent = `${state.app} · v${state.version}`;
+  }
+
+  document.addEventListener('click', e => {
+    const gb = e.target.closest('.game-btn');
+    if (gb) return select(gb.dataset.game);
+    const el = e.target.closest('[data-act]');
+    if (el) return act(el);
+    if (e.target.closest('[data-close]')) $('#drawer').hidden = true;
+  });
+  $('#open-settings').onclick = () => { renderSettings(); $('#drawer').hidden = !$('#drawer').hidden; };
+  $('#close-on-launch').onchange = e => call('settings', { closeOnLaunch: e.target.checked }).then(s => { state.settings = s; });
+  $('#edit-servers').onclick = () => call('open', { what: 'servers' });
+  $('#rescan').onclick = async () => {
+    const b = $('#rescan'); b.classList.add('spin');
+    try { state = await call('rescan'); refresh(); toast('Analyse terminée.'); } catch (e) { toast(e.message, true); }
+    b.classList.remove('spin');
+  };
+  addEventListener('keydown', e => {
+    if (e.key === 'Escape') $('#drawer').hidden = true;
+    if (e.key === 'F5' || (e.ctrlKey && e.key.toLowerCase() === 'r')) { e.preventDefault(); $('#rescan').click(); }
+    if (e.ctrlKey && ['p', 'f', 'g', 'u', 's'].includes(e.key.toLowerCase())) e.preventDefault();
+  });
+  addEventListener('contextmenu', e => e.preventDefault());
+  addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+
+  // Infobulles
+  let tip;
+  document.addEventListener('mouseover', e => {
+    const t = e.target.closest('[data-tip]');
+    if (!t) { tip && tip.remove(); tip = null; return; }
+    if (!tip) { tip = document.createElement('div'); tip.className = 'tip'; document.body.appendChild(tip); }
+    tip.textContent = t.dataset.tip;
+    const r = t.getBoundingClientRect();
+    if (t.closest('#rail')) { tip.style.left = (r.right + 14) + 'px'; tip.style.top = (r.top + r.height / 2 - tip.offsetHeight / 2) + 'px'; }
+    else { tip.style.left = Math.min(innerWidth - tip.offsetWidth - 8, r.left + r.width / 2 - tip.offsetWidth / 2) + 'px'; tip.style.top = (r.bottom + 8) + 'px'; }
+  });
+
+  // ---------- Poussières de lumière ----------
+  const motes = (() => {
+    const cv = $('#motes'), cx = cv.getContext('2d');
+    let pts = [], kind = 'hogwarts', w = 0, h = 0;
+    const size = () => { w = cv.width = cv.clientWidth * devicePixelRatio; h = cv.height = cv.clientHeight * devicePixelRatio; };
+    addEventListener('resize', size);
+    pts = Array.from({ length: 44 }, () => ({ x: Math.random(), y: Math.random(), v: 0.0001 + Math.random() * 0.0003, r: 0.6 + Math.random() * 1.7, p: Math.random() * 6.28 }));
+    const sprite = {};
+    function dot(col) {
+      if (sprite[col]) return sprite[col];
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, `rgba(${col},1)`); gr.addColorStop(.25, `rgba(${col},.45)`); gr.addColorStop(1, `rgba(${col},0)`);
+      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+      return (sprite[col] = c);
+    }
+    function frame() {
+      cx.clearRect(0, 0, w, h);
+      const img = dot(kind === 'hogwarts' ? '255,214,140' : kind === 'gta5' ? '255,196,130' : '255,150,205');
+      for (const q of pts) {
+        q.y -= q.v; q.p += 0.02; q.x += Math.sin(q.p) * 0.00025;
+        if (q.y < -0.02) { q.y = 1.02; q.x = Math.random(); }
+        cx.globalAlpha = Math.max(0, (0.25 + 0.4 * Math.sin(q.p * 1.7)) * (q.y < 0.3 ? q.y / 0.3 : 1));
+        const R = q.r * devicePixelRatio * 9;
+        cx.drawImage(img, q.x * w - R / 2, q.y * h - R / 2, R, R);
+      }
+      requestAnimationFrame(frame);
+    }
+    size(); frame();
+    return { mode: k => { kind = k; } };
+  })();
+
+  // ---------- Mises à jour ----------
+  let updTimer;
+  async function pollUpdate(check) {
+    clearTimeout(updTimer);
+    let r;
+    try { r = await call('update', check ? { check: true } : {}); } catch (e) { updTimer = setTimeout(pollUpdate, 60000); return; }
+    const u = r.update, b = $('#upd');
+    $('#ver').textContent = r.current;
+    const st = $('#upd-status');
+    b.classList.toggle('ready', u.state === 'ready');
+    if (u.state === 'downloading') {
+      b.hidden = false; b.style.setProperty('--p', Math.round((u.progress || 0) * 100) + '%');
+      b.querySelector('span').textContent = `Mise à jour ${u.version} · ${Math.round((u.progress || 0) * 100)} %`;
+      b.dataset.tip = 'Téléchargement en arrière-plan';
+      st.textContent = `Téléchargement de la version ${u.version}…`;
+    } else if (u.state === 'ready') {
+      b.hidden = false; b.style.setProperty('--p', '0%');
+      b.querySelector('span').textContent = `Redémarrer · v${u.version}`;
+      b.dataset.tip = 'Installer la nouvelle version maintenant';
+      st.textContent = `Version ${u.version} prête : elle s'installera au prochain lancement.`;
+    } else {
+      b.hidden = true;
+      st.textContent = u.state === 'checking' ? 'Recherche de mises à jour…'
+        : u.state === 'error' ? `Vérification impossible (${u.error}).`
+        : u.state === 'uptodate' ? 'Nox est à jour.' : 'Les mises à jour s\'installent toutes seules.';
+    }
+    updTimer = setTimeout(pollUpdate, (u.state === 'checking' || u.state === 'downloading') ? 1500 : 60000);
+  }
+  $('#upd').onclick = async () => {
+    if (!$('#upd').classList.contains('ready')) return;
+    try {
+      $('#launch-title').textContent = 'Mise à jour';
+      $('#launch-sub').textContent = 'Nox redémarre…';
+      document.querySelector('.launch-kicker').textContent = 'Nouvelle version';
+      $('#launch').hidden = false;
+      await call('update/apply');
+    } catch (e) { $('#launch').hidden = true; toast(e.message, true); }
+  };
+  $('#upd-check').onclick = () => pollUpdate(true);
+
+  // ---------- Démarrage ----------
+  (async function boot() {
+    const t0 = Date.now();
+    try {
+      state = await call('state');
+    } catch (e) {
+      $('#app').classList.add('ready');
+      toast('Le launcher ne répond pas. Relance Nox.', true);
+      return;
+    }
+    current = (state.settings.lastGame && state.games.some(g => g.id === state.settings.lastGame)) ? state.settings.lastGame : state.games[0].id;
+    await new Promise(r => setTimeout(r, Math.max(0, 1100 - (Date.now() - t0))));
+    refresh();
+    pollUpdate(false);
+    $('#app').classList.add('ready');
+    $('#app').classList.remove('booting');
+  })();
+})();

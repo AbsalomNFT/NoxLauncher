@@ -1,0 +1,625 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	appName   = "Nox Launcher"
+	appStudio = "Absalom Studio"
+)
+
+// appVersion est remplacée à la compilation par la version de la release
+// (-ldflags "-X main.appVersion=1.2.3").
+var appVersion = "1.0.0"
+
+//go:embed ui
+var uiFS embed.FS
+
+//go:embed servers.default.json
+var defaultServers []byte
+
+// ---------------------------------------------------------------------------
+// Serveurs (servers.json, à côté de l'exe)
+// ---------------------------------------------------------------------------
+
+type Server struct {
+	ID          string   `json:"id"`
+	Game        string   `json:"game"`
+	Name        string   `json:"name"`
+	Tagline     string   `json:"tagline,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Address     string   `json:"address,omitempty"`
+	Password    string   `json:"password,omitempty"`
+	Status      string   `json:"status,omitempty"` // open | soon | maintenance | closed
+	Tags        []string `json:"tags,omitempty"`
+	Discord     string   `json:"discord,omitempty"`
+	Website     string   `json:"website,omitempty"`
+	Featured    bool     `json:"featured,omitempty"`
+}
+
+type ServerFile struct {
+	Remote  string   `json:"remote,omitempty"`
+	Servers []Server `json:"servers"`
+}
+
+func exeDir() string {
+	p, err := os.Executable()
+	if err != nil {
+		return "."
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	return filepath.Dir(p)
+}
+
+func serversPath() string { return filepath.Join(exeDir(), "servers.json") }
+
+func loadServers() ServerFile {
+	var sf ServerFile
+	b, err := os.ReadFile(serversPath())
+	if err != nil {
+		_ = os.WriteFile(serversPath(), defaultServers, 0o644)
+		b = defaultServers
+	}
+	if json.Unmarshal(stripBOM(b), &sf) != nil {
+		_ = json.Unmarshal(defaultServers, &sf)
+	}
+	if sf.Remote != "" {
+		if rs, ok := fetchRemote(sf.Remote); ok {
+			sf.Servers = rs
+		}
+	}
+	return sf
+}
+
+func stripBOM(b []byte) []byte {
+	return []byte(strings.TrimPrefix(string(b), "\xef\xbb\xbf"))
+}
+
+// Liste distante facultative : permet de mettre à jour les serveurs sans
+// redistribuer l'exe. Dernière copie gardée pour le mode hors ligne.
+var (
+	remoteMu   sync.Mutex
+	remoteAt   time.Time
+	remoteURL  string
+	remoteList []Server
+	remoteOK   bool
+)
+
+func fetchRemote(u string) ([]Server, bool) {
+	remoteMu.Lock()
+	defer remoteMu.Unlock()
+	if u == remoteURL && time.Since(remoteAt) < 5*time.Minute {
+		return remoteList, remoteOK
+	}
+	remoteURL, remoteAt = u, time.Now()
+	remoteList, remoteOK = fetchRemoteNow(u)
+	return remoteList, remoteOK
+}
+
+func fetchRemoteNow(u string) ([]Server, bool) {
+	cache := filepath.Join(dataDir(), "servers.remote.json")
+	c := http.Client{Timeout: 4 * time.Second}
+	var sf ServerFile
+	if resp, err := c.Get(u); err == nil {
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode == 200 && json.Unmarshal(stripBOM(b), &sf) == nil && len(sf.Servers) > 0 {
+			_ = os.WriteFile(cache, b, 0o644)
+			return sf.Servers, true
+		}
+	}
+	if b, err := os.ReadFile(cache); err == nil && json.Unmarshal(b, &sf) == nil && len(sf.Servers) > 0 {
+		return sf.Servers, true
+	}
+	return nil, false
+}
+
+// ---------------------------------------------------------------------------
+// Réglages du joueur (%APPDATA%\NoxLauncher\settings.json)
+// ---------------------------------------------------------------------------
+
+type Settings struct {
+	Paths         map[string]string `json:"paths"`
+	CloseOnLaunch bool              `json:"closeOnLaunch"`
+	LastGame      string            `json:"lastGame,omitempty"`
+	Played        map[string]int64  `json:"played"`
+}
+
+var (
+	mu       sync.Mutex
+	settings = Settings{Paths: map[string]string{}, Played: map[string]int64{}, CloseOnLaunch: true}
+)
+
+func dataDir() string {
+	base := os.Getenv("APPDATA")
+	if base == "" {
+		base, _ = os.UserConfigDir()
+	}
+	d := filepath.Join(base, "NoxLauncher")
+	_ = os.MkdirAll(d, 0o755)
+	return d
+}
+
+func loadSettings() {
+	b, err := os.ReadFile(filepath.Join(dataDir(), "settings.json"))
+	if err == nil {
+		_ = json.Unmarshal(b, &settings)
+	}
+	if settings.Paths == nil {
+		settings.Paths = map[string]string{}
+	}
+	if settings.Played == nil {
+		settings.Played = map[string]int64{}
+	}
+}
+
+func saveSettings() {
+	b, _ := json.MarshalIndent(settings, "", "  ")
+	_ = os.WriteFile(filepath.Join(dataDir(), "settings.json"), b, 0o644)
+}
+
+// ---------------------------------------------------------------------------
+// État envoyé à l'interface
+// ---------------------------------------------------------------------------
+
+type ClientState struct {
+	Name       string `json:"name"`
+	InstallURL string `json:"installUrl,omitempty"`
+	Note       string `json:"note,omitempty"`
+	Found
+}
+
+type GameState struct {
+	ID      string      `json:"id"`
+	Name    string      `json:"name"`
+	Short   string      `json:"short"`
+	Soon    bool        `json:"soon"`
+	Game    Found       `json:"game"`
+	Client  ClientState `json:"client"`
+	Servers []Server    `json:"servers"`
+	Ready   bool        `json:"ready"`
+}
+
+type State struct {
+	App      string      `json:"app"`
+	Studio   string      `json:"studio"`
+	Version  string      `json:"version"`
+	Games    []GameState `json:"games"`
+	Settings Settings    `json:"settings"`
+	Servers  string      `json:"serversFile"`
+}
+
+var (
+	cacheState *State
+	cacheAt    time.Time
+)
+
+func buildState(force bool) State {
+	mu.Lock()
+	defer mu.Unlock()
+	if !force && cacheState != nil && time.Since(cacheAt) < 20*time.Second {
+		s := *cacheState
+		s.Settings = settings
+		return s
+	}
+	sf := loadServers()
+	st := State{App: appName, Studio: appStudio, Version: appVersion, Settings: settings, Servers: serversPath()}
+	var wg sync.WaitGroup
+	gs := make([]GameState, len(games))
+	for i := range games {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			g := &games[i]
+			cl := detectClient(g, settings.Paths[g.ID+".client"])
+			gm := detectGame(g, settings.Paths[g.ID+".game"])
+			if !gm.Found && cl.Found && !g.Soon {
+				gm = gameFromClient(g, cl.Path)
+			}
+			list := []Server{}
+			for _, s := range sf.Servers {
+				if s.Game == g.ID {
+					s.Password = "" // jamais renvoyé à la page
+					list = append(list, s)
+				}
+			}
+			gs[i] = GameState{
+				ID: g.ID, Name: g.Name, Short: g.Short, Soon: g.Soon,
+				Game:    gm,
+				Client:  ClientState{Name: g.Client.Name, InstallURL: g.Client.InstallURL, Note: g.Client.Note, Found: cl},
+				Servers: list,
+				Ready:   cl.Found && !g.Soon,
+			}
+		}(i)
+	}
+	wg.Wait()
+	st.Games = gs
+	cacheState, cacheAt = &st, time.Now()
+	return st
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+func play(serverID string) error {
+	sf := loadServers()
+	var srv *Server
+	for i := range sf.Servers {
+		if sf.Servers[i].ID == serverID {
+			srv = &sf.Servers[i]
+		}
+	}
+	if srv == nil {
+		return errors.New("Serveur introuvable dans servers.json.")
+	}
+	g := gameByID(srv.Game)
+	if g == nil {
+		return errors.New("Jeu inconnu pour ce serveur.")
+	}
+	if g.Soon || srv.Status == "soon" {
+		return errors.New("Ce serveur n'est pas encore ouvert.")
+	}
+	if srv.Status == "maintenance" || srv.Status == "closed" {
+		return errors.New("Ce serveur est fermé pour le moment.")
+	}
+	if strings.TrimSpace(srv.Address) == "" {
+		return errors.New("Aucune adresse n'est renseignée pour ce serveur dans servers.json.")
+	}
+	mu.Lock()
+	saved := settings.Paths[g.ID+".client"]
+	mu.Unlock()
+	cl := detectClient(g, saved)
+	if !cl.Found {
+		return errors.New(g.Client.Name + " est introuvable. Installe-le ou indique son emplacement.")
+	}
+	link := g.Link(*srv)
+	cmd := exec.Command(cl.Path, g.ClientArg(link)...)
+	cmd.Dir = filepath.Dir(cl.Path)
+	if err := cmd.Start(); err != nil {
+		return errors.New("Impossible de lancer " + g.Client.Name + " : " + err.Error())
+	}
+	_ = cmd.Process.Release()
+	mu.Lock()
+	settings.LastGame = g.ID
+	if settings.Played == nil {
+		settings.Played = map[string]int64{}
+	}
+	settings.Played[srv.ID] = time.Now().Unix()
+	saveSettings()
+	mu.Unlock()
+	return nil
+}
+
+func locate(gameID, kind string) (string, error) {
+	g := gameByID(gameID)
+	if g == nil {
+		return "", errors.New("Jeu inconnu.")
+	}
+	var title, filter string
+	if kind == "client" {
+		title = "Où se trouve " + g.Client.Name + " ?"
+		filter = g.Client.Name + "|" + strings.Join(g.Client.ExeNames, ";") + "|Programmes (*.exe)|*.exe"
+	} else {
+		title = "Où se trouve " + g.Name + " ? (choisis l'exécutable du jeu)"
+		names := []string{}
+		for _, e := range g.Exes {
+			names = append(names, filepath.Base(e))
+		}
+		filter = g.Short + "|" + strings.Join(names, ";") + "|Programmes (*.exe)|*.exe"
+	}
+	p, err := pickFile(title, filter)
+	if err != nil || p == "" {
+		return "", err
+	}
+	if kind == "client" {
+		if !g.Client.validExe(p) {
+			return "", errors.New("Ce fichier n'est pas " + strings.Join(g.Client.ExeNames, " ni ") + ".")
+		}
+	} else {
+		r := g.rootFromExe(p)
+		if r == "" {
+			return "", errors.New("Ce dossier ne contient pas " + g.Name + ".")
+		}
+		p = r
+	}
+	mu.Lock()
+	settings.Paths[g.ID+"."+kind] = p
+	saveSettings()
+	cacheState = nil
+	mu.Unlock()
+	return p, nil
+}
+
+// ---------------------------------------------------------------------------
+// Serveur HTTP local (seulement 127.0.0.1, protégé par un jeton)
+// ---------------------------------------------------------------------------
+
+var (
+	token    string
+	lastPing = time.Now()
+	pinged   bool
+	byeAt    time.Time
+	pingMu   sync.Mutex
+	quit     = make(chan struct{}, 1)
+)
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, err error) {
+	w.WriteHeader(400)
+	writeJSON(w, map[string]string{"error": err.Error()})
+}
+
+func api(addr string) http.Handler {
+	mux := http.NewServeMux()
+	sub, _ := fs.Sub(uiFS, "ui")
+	static := http.FileServer(http.FS(sub))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		static.ServeHTTP(w, r)
+	})
+	guard := func(h func(w http.ResponseWriter, r *http.Request)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Host != addr || r.Header.Get("X-Nox") != token || r.Method != http.MethodPost {
+				http.Error(w, "forbidden", 403)
+				return
+			}
+			h(w, r)
+		}
+	}
+	body := func(r *http.Request) map[string]any {
+		m := map[string]any{}
+		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&m)
+		return m
+	}
+	str := func(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+
+	mux.HandleFunc("/api/state", guard(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, buildState(false))
+	}))
+	mux.HandleFunc("/api/rescan", guard(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, buildState(true))
+	}))
+	mux.HandleFunc("/api/ping", guard(func(w http.ResponseWriter, r *http.Request) {
+		pingMu.Lock()
+		lastPing, pinged = time.Now(), true
+		pingMu.Unlock()
+		writeJSON(w, map[string]bool{"ok": true})
+	}))
+	mux.HandleFunc("/api/play", guard(func(w http.ResponseWriter, r *http.Request) {
+		if err := play(str(body(r), "server")); err != nil {
+			fail(w, err)
+			return
+		}
+		mu.Lock()
+		closeIt := settings.CloseOnLaunch
+		mu.Unlock()
+		writeJSON(w, map[string]bool{"ok": true, "close": closeIt})
+		if closeIt {
+			go func() { time.Sleep(2500 * time.Millisecond); quit <- struct{}{} }()
+		}
+	}))
+	mux.HandleFunc("/api/locate", guard(func(w http.ResponseWriter, r *http.Request) {
+		m := body(r)
+		kind := str(m, "kind")
+		if kind != "client" {
+			kind = "game"
+		}
+		p, err := locate(str(m, "game"), kind)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, map[string]any{"path": p, "state": buildState(true)})
+	}))
+	mux.HandleFunc("/api/forget", guard(func(w http.ResponseWriter, r *http.Request) {
+		m := body(r)
+		mu.Lock()
+		delete(settings.Paths, str(m, "game")+"."+str(m, "kind"))
+		saveSettings()
+		cacheState = nil
+		mu.Unlock()
+		writeJSON(w, buildState(true))
+	}))
+	mux.HandleFunc("/api/settings", guard(func(w http.ResponseWriter, r *http.Request) {
+		m := body(r)
+		mu.Lock()
+		if v, ok := m["closeOnLaunch"].(bool); ok {
+			settings.CloseOnLaunch = v
+		}
+		if v, ok := m["lastGame"].(string); ok && gameByID(v) != nil {
+			settings.LastGame = v
+		}
+		saveSettings()
+		s := settings
+		mu.Unlock()
+		writeJSON(w, s)
+	}))
+	mux.HandleFunc("/api/open", guard(func(w http.ResponseWriter, r *http.Request) {
+		m := body(r)
+		what := str(m, "what")
+		switch what {
+		case "url":
+			u := str(m, "url")
+			if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://") {
+				openURL(u)
+			}
+		case "servers":
+			openFile(serversPath())
+		case "folder":
+			p := str(m, "path")
+			mu.Lock()
+			ok := false
+			if cacheState != nil {
+				for _, g := range cacheState.Games {
+					if p == g.Game.Path || p == g.Client.Path {
+						ok = true
+					}
+				}
+			}
+			mu.Unlock()
+			if ok {
+				if !isDir(p) {
+					p = filepath.Dir(p)
+				}
+				openFolder(p)
+			}
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	}))
+	// Fermeture de la fenêtre : sendBeacon ne peut pas poser d'en-tête, le
+	// jeton voyage donc dans le corps.
+	mux.HandleFunc("/api/bye", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 256))
+		if r.Host == addr && r.Method == http.MethodPost && strings.TrimSpace(string(b)) == token {
+			pingMu.Lock()
+			byeAt = time.Now()
+			pingMu.Unlock()
+		}
+		w.WriteHeader(204)
+	})
+	mux.HandleFunc("/api/update", guard(func(w http.ResponseWriter, r *http.Request) {
+		if v, _ := body(r)["check"].(bool); v {
+			go checkUpdate()
+			time.Sleep(150 * time.Millisecond)
+		}
+		writeJSON(w, map[string]any{"current": appVersion, "repo": updateRepo, "update": getUpd()})
+	}))
+	mux.HandleFunc("/api/update/apply", guard(func(w http.ResponseWriter, r *http.Request) {
+		if err := applyPending(); err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+		go func() { time.Sleep(200 * time.Millisecond); quit <- struct{}{} }()
+	}))
+	mux.HandleFunc("/api/quit", guard(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]bool{"ok": true})
+		go func() { time.Sleep(150 * time.Millisecond); quit <- struct{}{} }()
+	}))
+	return mux
+}
+
+func main() {
+	updated := len(os.Args) > 1 && os.Args[1] == "--updated"
+	ok := singleInstance()
+	for i := 0; !ok && updated && i < 20; i++ { // l'ancienne version se ferme
+		time.Sleep(250 * time.Millisecond)
+		ok = singleInstance()
+	}
+	if !ok {
+		focusExisting(appName)
+		return
+	}
+	go cleanupOld()
+	// Une mise à jour téléchargée la dernière fois ? On l'installe d'abord.
+	if _, ver := pending(); ver != "" && newer(ver, appVersion) && !updated {
+		if applyPending() == nil {
+			return
+		}
+	}
+	loadSettings()
+	go func() {
+		time.Sleep(3 * time.Second)
+		for {
+			checkUpdate()
+			time.Sleep(30 * time.Minute)
+		}
+	}()
+	go buildState(true) // détection en arrière-plan pendant l'ouverture
+
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	token = hex.EncodeToString(b)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		alert(appName, "Impossible de démarrer : "+err.Error())
+		return
+	}
+	addr := ln.Addr().String()
+	srv := &http.Server{Handler: api(addr), ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+
+	url := "http://" + addr + "/index.html#" + token
+
+	// 1. Fenêtre native sans bordure (WebView2 intégré).
+	go func() {
+		<-quit
+		nativeClose()
+	}()
+	if nativeWindow(url, 1280, 800) {
+		shutdown(srv)
+		return
+	}
+
+	// 2. Secours : Edge en mode application. Un minuteur de page en arrière-plan
+	// est ralenti par le navigateur, d'où une marge large pour le battement.
+	win := openWindow(url, 1280, 800)
+	done := make(chan struct{})
+	go func() {
+		if win != nil {
+			win()
+			close(done)
+		}
+	}()
+	quitEdge := make(chan struct{}, 1)
+	go func() { <-quit; quitEdge <- struct{}{} }()
+	tick := time.NewTicker(time.Second)
+	start := time.Now()
+	var gone time.Time
+	for {
+		select {
+		case <-done:
+			// Edge a pu confier la fenêtre à un autre processus : on ne quitte
+			// que si la page s'est tue.
+			gone = time.Now()
+			done = nil
+		case <-quitEdge:
+			closeWindow()
+			shutdown(srv)
+			return
+		case <-tick.C:
+			pingMu.Lock()
+			last, p, b := lastPing, pinged, byeAt
+			pingMu.Unlock()
+			idle := time.Since(last)
+			silentSinceGone := !gone.IsZero() && time.Since(gone) > 3*time.Second && idle > 3*time.Second
+			saidBye := !b.IsZero() && time.Since(b) > 3*time.Second && last.Before(b)
+			if silentSinceGone || saidBye || (p && idle > 150*time.Second) || (!p && time.Since(start) > 90*time.Second) {
+				closeWindow()
+				shutdown(srv)
+				return
+			}
+		}
+	}
+}
+
+func shutdown(srv *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
+}
