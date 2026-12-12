@@ -10,6 +10,7 @@ int nox_run(const char* url, const char* title, int w, int h);
 void nox_close(void);
 void nox_set_tray(int on);
 void nox_hide(void);
+void nox_start_hidden(int on);
 void nox_notify(const char* title, const char* text);
 */
 import "C"
@@ -26,8 +27,8 @@ var nativeUp bool
 
 // nativeWindow ouvre la fenêtre WebView2 sans bordure et bloque jusqu'à sa
 // fermeture. Renvoie false si WebView2 est indisponible.
-func nativeWindow(url string, w, h int) bool {
-	cu, ct := C.CString(url), C.CString(appName)
+func nativeWindow(url, title string, w, h int) bool {
+	cu, ct := C.CString(url), C.CString(title)
 	defer C.free(unsafe.Pointer(cu))
 	defer C.free(unsafe.Pointer(ct))
 	nativeUp = true
@@ -39,6 +40,16 @@ func nativeWindow(url string, w, h int) bool {
 func nativeClose() { C.nox_close() }
 
 func nativeHide() { C.nox_hide() }
+
+func nativeNoTray() { C.nox_set_tray(-1) }
+
+func nativeStartHidden(on bool) {
+	v := 0
+	if on {
+		v = 1
+	}
+	C.nox_start_hidden(C.int(v))
+}
 
 func nativeSetTray(on bool) {
 	v := 0

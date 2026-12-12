@@ -207,6 +207,7 @@ type State struct {
 	Version  string      `json:"version"`
 	Games    []GameState `json:"games"`
 	Settings Settings    `json:"settings"`
+	Startup  bool        `json:"startup"`
 	Servers  string      `json:"serversFile"`
 }
 
@@ -224,7 +225,7 @@ func buildState(force bool) State {
 		return s
 	}
 	sf := loadServers()
-	st := State{App: appName, Studio: appStudio, Version: appVersion, Settings: settings, Servers: serversPath()}
+	st := State{App: appName, Studio: appStudio, Version: appVersion, Settings: settings, Servers: serversPath(), Startup: runAtStartup()}
 	var wg sync.WaitGroup
 	gs := make([]GameState, len(games))
 	for i := range games {
@@ -439,6 +440,7 @@ func api(addr string) http.Handler {
 	}
 	str := func(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 
+	setupAPI(mux, guard)
 	mux.HandleFunc("/api/state", guard(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, buildState(false))
 	}))
@@ -504,6 +506,10 @@ func api(addr string) http.Handler {
 		if v, ok := m["trayOnClose"].(bool); ok {
 			settings.TrayOnClose = v
 			nativeSetTray(v)
+		}
+		if v, ok := m["startup"].(bool); ok {
+			setRunAtStartup(exePath(), v)
+			cacheState = nil
 		}
 		if v, ok := m["lastGame"].(string); ok && gameByID(v) != nil {
 			settings.LastGame = v
@@ -579,32 +585,47 @@ func api(addr string) http.Handler {
 }
 
 func main() {
-	updated := len(os.Args) > 1 && os.Args[1] == "--updated"
-	ok := singleInstance()
-	for i := 0; !ok && updated && i < 60; i++ { // l'ancienne version se ferme (15 s max)
-		time.Sleep(250 * time.Millisecond)
-		ok = singleInstance()
-	}
-	if !ok {
-		focusExisting(appName)
+	if hasArg("--uninstall") {
+		uninstall()
 		return
 	}
-	go cleanupOld()
-	// Une mise à jour téléchargée la dernière fois ? On l'installe d'abord.
-	if _, ver := pending(); ver != "" && newer(ver, appVersion) && !updated {
-		if applyPending() == nil {
-			return
-		}
+	setup := isSetupMode()
+	updated := hasArg("--updated")
+	lock := "NoxLauncher.AbsalomStudio"
+	if setup {
+		lock = "NoxLauncher.Setup"
 	}
-	loadSettings()
-	go func() {
-		time.Sleep(3 * time.Second)
-		for {
-			checkUpdate()
-			time.Sleep(30 * time.Minute)
+	ok := singleInstance(lock)
+	for i := 0; !ok && updated && i < 60; i++ { // l'ancienne version se ferme (15 s max)
+		time.Sleep(250 * time.Millisecond)
+		ok = singleInstance(lock)
+	}
+	if !ok {
+		if setup {
+			focusExisting("Installation de " + appName)
+		} else {
+			focusExisting(appName)
 		}
-	}()
-	go buildState(true) // détection en arrière-plan pendant l'ouverture
+		return
+	}
+	if !setup {
+		go cleanupOld()
+		// Une mise à jour téléchargée la dernière fois ? On l'installe d'abord.
+		if _, ver := pending(); ver != "" && newer(ver, appVersion) && !updated {
+			if applyPending() == nil {
+				return
+			}
+		}
+		loadSettings()
+		go func() {
+			time.Sleep(3 * time.Second)
+			for {
+				checkUpdate()
+				time.Sleep(30 * time.Minute)
+			}
+		}()
+		go buildState(true) // détection en arrière-plan pendant l'ouverture
+	}
 
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
@@ -619,22 +640,30 @@ func main() {
 	srv := &http.Server{Handler: api(addr), ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 
-	url := "http://" + addr + "/index.html#" + token
+	page, title, w, h := "index.html", appName, 1280, 800
+	if setup {
+		page, title, w, h = "setup.html", "Installation de "+appName, 880, 560
+	}
+	url := "http://" + addr + "/" + page + "#" + token
 
 	// 1. Fenêtre native sans bordure (WebView2 intégré).
-	nativeSetTray(settings.TrayOnClose)
 	go func() {
 		<-quit
 		nativeClose()
 	}()
-	if nativeWindow(url, 1280, 800) {
+	nativeSetTray(settings.TrayOnClose)
+	if setup {
+		nativeNoTray()
+	}
+	nativeStartHidden(hasArg("--tray") && !setup)
+	if nativeWindow(url, title, w, h) {
 		shutdown(srv)
 		return
 	}
 
 	// 2. Secours : Edge en mode application. Un minuteur de page en arrière-plan
 	// est ralenti par le navigateur, d'où une marge large pour le battement.
-	win := openWindow(url, 1280, 800)
+	win := openWindow(url, w, h)
 	done := make(chan struct{})
 	go func() {
 		if win != nil {

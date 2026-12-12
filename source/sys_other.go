@@ -16,7 +16,7 @@ func fixedDrives() []string {
 	}
 	return nil
 }
-func singleInstance() bool                 { return true }
+
 func focusExisting(title string)           {}
 func alert(title, text string)             { fmt.Println(title+":", text) }
 func openURL(u string)                     { fmt.Println("open url", u) }
@@ -27,14 +27,28 @@ func pickFile(t, f string) (string, error) { return os.Getenv("NOX_PICK"), nil }
 
 var nativeUp bool
 
-func nativeWindow(url string, w, h int) bool { return false }
-func nativeClose()                           {}
-func nativeHide()                            {}
-func nativeSetTray(on bool)                  {}
-func fileVersion(path string) string         { return "" }
-func nativeNotify(title, text string)        {}
+func nativeWindow(url, title string, w, h int) bool { return false }
+func nativeClose()                                  {}
+func nativeHide()                                   {}
+func nativeSetTray(on bool)                         {}
+func fileVersion(path string) string                { return "" }
+func nativeNotify(title, text string)               {}
 
 func openWindow(url string, w, h int) func() {
 	fmt.Println("URL", url)
 	return nil
 }
+
+func singleInstance(name string) bool        { return true }
+func installedVersion() string               { return os.Getenv("NOX_INSTALLED") }
+func runAtStartup() bool                     { return false }
+func setRunAtStartup(exe string, on bool)    {}
+func registerUninstall(exe string) error     { return nil }
+func unregisterUninstall()                   {}
+func createShortcuts(t string, d bool) error { return nil }
+func removeShortcuts()                       {}
+func quitRunningNox()                        {}
+func confirm(t, x string) bool               { return false }
+func scheduleRemoval(d string, e []string)   {}
+func nativeStartHidden(on bool)              {}
+func nativeNoTray()                          {}

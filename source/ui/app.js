@@ -219,6 +219,7 @@
     }).join('');
     $('#close-on-launch').checked = !!state.settings.closeOnLaunch;
     $('#tray-on-close').checked = state.settings.trayOnClose !== false;
+    $('#run-startup').checked = !!state.startup;
     $('#servers-file').textContent = state.serversFile;
     $('#about').innerHTML = `${esc(state.app)} ${esc(state.version)} · ${esc(state.studio)}<br>Tes réglages restent sur cet ordinateur.`;
   }
@@ -271,6 +272,7 @@
   $('#open-settings').onclick = () => { renderSettings(); $('#drawer').hidden = !$('#drawer').hidden; };
   $('#close-on-launch').onchange = e => call('settings', { closeOnLaunch: e.target.checked }).then(s => { state.settings = s; });
   $('#tray-on-close').onchange = e => call('settings', { trayOnClose: e.target.checked }).then(s => { state.settings = s; });
+  $('#run-startup').onchange = e => call('settings', { startup: e.target.checked }).then(() => { state.startup = e.target.checked; toast(e.target.checked ? 'Nox se lancera avec Windows.' : 'Nox ne se lancera plus avec Windows.'); });
   $('#quit-now').onclick = () => native ? window.noxWin('quit') : call('quit');
   $('#edit-servers').onclick = () => call('open', { what: 'servers' });
   $('#rescan').onclick = async () => {

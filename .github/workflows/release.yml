@@ -32,11 +32,16 @@ jobs:
           CGO_ENABLED=1 GOOS=windows GOARCH=amd64 \
           CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++ \
             go build -trimpath -ldflags "-H windowsgui -s -w -X main.appVersion=${VERSION}" -o ../NoxLauncher.exe .
-          cd .. && sha256sum NoxLauncher.exe > NoxLauncher.exe.sha256 && cat NoxLauncher.exe.sha256
+          cd ..
+          # L'installateur est le même programme : nommé « Setup », il s'installe.
+          cp NoxLauncher.exe NoxLauncher-Setup.exe
+          sha256sum NoxLauncher.exe > NoxLauncher.exe.sha256
+          sha256sum NoxLauncher-Setup.exe > NoxLauncher-Setup.exe.sha256
+          cat *.sha256
 
       - name: Créer la release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" NoxLauncher.exe NoxLauncher.exe.sha256 \
+          gh release create "$GITHUB_REF_NAME" NoxLauncher-Setup.exe NoxLauncher.exe NoxLauncher.exe.sha256 NoxLauncher-Setup.exe.sha256 \
             --title "Nox Launcher $GITHUB_REF_NAME" --generate-notes

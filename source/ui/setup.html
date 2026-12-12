@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Installation de Nox Launcher</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="setup.css">
+</head>
+<body>
+<div id="setup">
+  <!-- Visuel -->
+  <aside class="art" data-drag>
+    <div class="sky" data-drag></div>
+    <div class="fan" data-drag>
+      <div class="card c1" style="background-image:url(games/gta6.jpg)"></div>
+      <div class="card c2" style="background-image:url(games/gta5.jpg)"></div>
+      <div class="card c3" style="background-image:url(games/hogwarts.jpg)"></div>
+    </div>
+    <div class="brand" data-drag>
+      <svg class="mark" viewBox="0 0 64 64"><use href="#nox-mark"/></svg>
+      <div><b>NOX</b><span>LAUNCHER</span></div>
+      <em>par Absalom Studio</em>
+    </div>
+    <p class="claim" data-drag>Tous les serveurs d'Absalom Studio, réunis au même endroit.</p>
+  </aside>
+
+  <!-- Contenu -->
+  <main class="panel">
+    <header class="bar" data-drag>
+      <span data-drag></span>
+      <div class="ctl">
+        <button id="w-min" aria-label="Réduire"><svg viewBox="0 0 24 24"><path d="M6 12.5h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+        <button id="w-close" class="x" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+      </div>
+    </header>
+
+    <!-- 1. Accueil -->
+    <section class="step on" id="s-welcome">
+      <p class="kicker">Installation <i></i> <span id="ver">v—</span></p>
+      <h1>Bienvenue dans<br><strong>Nox Launcher</strong></h1>
+      <p class="lede">Nox retrouve tes jeux, prépare Arcane MP ou FiveM et te connecte aux serveurs en un clic. Il se met ensuite à jour tout seul.</p>
+
+      <div class="opts">
+        <label class="opt"><input type="checkbox" id="o-desktop" checked><i></i><span>Créer un raccourci sur le Bureau</span></label>
+        <label class="opt"><input type="checkbox" id="o-startup"><i></i><span>Lancer Nox au démarrage de Windows</span></label>
+      </div>
+
+      <div class="go">
+        <button class="cta" id="b-install"><span id="b-label">Installer</span><svg viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="where"><small>Dossier</small><code id="dir">—</code></div>
+      </div>
+      <p class="fine" id="already" hidden></p>
+    </section>
+
+    <!-- 2. Installation -->
+    <section class="step" id="s-progress">
+      <p class="kicker">Installation en cours</p>
+      <h1>Un instant<span class="dots"><i>.</i><i>.</i><i>.</i></span></h1>
+      <div class="meter"><i id="meter"></i></div>
+      <ol class="tasks">
+        <li data-t="0"><b></b>Copie de Nox Launcher</li>
+        <li data-t="1"><b></b>Création des raccourcis</li>
+        <li data-t="2"><b></b>Inscription dans Windows</li>
+        <li data-t="3"><b></b>Dernières finitions</li>
+      </ol>
+    </section>
+
+    <!-- 3. Terminé -->
+    <section class="step" id="s-done">
+      <div class="seal"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-16"/></svg></div>
+      <p class="kicker">Installation terminée</p>
+      <h1>Nox est prêt.</h1>
+      <p class="lede">Tu le retrouveras dans le menu Démarrer<span id="done-desk">, sur ton Bureau</span> et près de l'horloge pendant qu'il tourne.</p>
+      <div class="go">
+        <button class="cta" id="b-launch"><span>Lancer Nox</span><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7Z" fill="currentColor"/></svg></button>
+        <button class="ghost" id="b-close">Fermer</button>
+      </div>
+    </section>
+
+    <!-- 4. Erreur -->
+    <section class="step" id="s-error">
+      <p class="kicker err">Installation interrompue</p>
+      <h1>Oups.</h1>
+      <p class="lede" id="err-msg"></p>
+      <div class="go"><button class="cta" id="b-retry"><span>Réessayer</span></button></div>
+    </section>
+
+    <footer class="foot"><span>© <span id="year"></span> Absalom Studio</span><span>Windows 10 · 11</span></footer>
+  </main>
+</div>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <linearGradient id="g-silver" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7f2e6"/><stop offset="1" stop-color="#b9b3c8"/></linearGradient>
+    <symbol id="nox-mark" viewBox="0 0 64 64">
+      <circle cx="32" cy="32" r="29" fill="none" stroke="url(#g-silver)" stroke-width="1.4" opacity=".5"/>
+      <path d="M39 13a20 20 0 1 0 12 30A16 16 0 0 1 39 13Z" fill="url(#g-silver)"/>
+      <path d="M44 20l1.3 3.2 3.2 1.3-3.2 1.3L44 29l-1.3-3.2-3.2-1.3 3.2-1.3Z" fill="#f7f2e6"/>
+      <circle cx="49.5" cy="15" r="1" fill="#f7f2e6" opacity=".8"/>
+    </symbol>
+  </defs>
+</svg>
+<script src="setup.js"></script>
+</body>
+</html>

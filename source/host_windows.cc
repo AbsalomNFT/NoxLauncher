@@ -13,14 +13,18 @@ static HWND H = nullptr;
 // ---- Icône de la zone de notification (à côté de l'horloge) ----
 static const UINT WM_NOXTRAY = WM_APP + 42;
 static const UINT WM_NOXHIDE = WM_APP + 43;
+static const UINT WM_NOXQUIT = WM_APP + 44; // envoyé par l'installateur / le désinstalleur
+static bool startHidden = false;           // lancé avec Windows : directement près de l'horloge
 static UINT WM_TASKBARCREATED = 0;
 static NOTIFYICONDATAW nid;
 static HICON trayIcon = nullptr;
 static bool trayOnClose = true; // la croix range Nox au lieu de le quitter
 static bool quitting = false;
 static bool hintShown = false;
+static bool trayDisabled = false; // installateur : pas d'icône près de l'horloge
 
 static void tray_add() {
+  if (trayDisabled) return;
   memset(&nid, 0, sizeof(nid));
   nid.cbSize = sizeof(nid);
   nid.hWnd = H;
@@ -89,6 +93,10 @@ static LRESULT CALLBACK nox_sub(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, 
   case WM_DESTROY:
     Shell_NotifyIconW(NIM_DELETE, &nid);
     break;
+  case WM_NOXQUIT:
+    quitting = true;
+    PostMessageW(h, WM_CLOSE, 0, 0);
+    return 0;
   case WM_NOXHIDE: // jeu lancé : Nox se range près de l'horloge
     ShowWindow(h, SW_HIDE);
     return 0;
@@ -195,13 +203,18 @@ extern "C" int nox_run(const char *url, const char *title, int w, int h) {
   // webview applique sa taille par défaut (640×480) via sa file d'attente :
   // on fixe la nôtre, puis on replace la fenêtre après elle.
   webview_set_size(W, w, h, WEBVIEW_HINT_FIXED);
+  if (startHidden) ShowWindow(H, SW_HIDE);
   nox_place(w, h);
   webview_dispatch(W, [](webview_t, void *) {
     LONG_PTR st = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     SetWindowLongPtrW(H, GWL_STYLE, st);
     nox_place(PW, PH);
-    ShowWindow(H, SW_SHOW);
-    SetForegroundWindow(H);
+    if (!startHidden) {
+      ShowWindow(H, SW_SHOW);
+      SetForegroundWindow(H);
+    } else {
+      ShowWindow(H, SW_HIDE);
+    }
   }, nullptr);
   webview_run(W);
   webview_destroy(W);
@@ -219,7 +232,16 @@ extern "C" void nox_hide(void) {
   if (H) PostMessageW(H, WM_NOXHIDE, 0, 0);
 }
 
-extern "C" void nox_set_tray(int on) { trayOnClose = on != 0; }
+extern "C" void nox_start_hidden(int on) { startHidden = on != 0; }
+
+extern "C" void nox_set_tray(int on) {
+  if (on < 0) {
+    trayDisabled = true;
+    trayOnClose = false;
+    return;
+  }
+  trayOnClose = on != 0;
+}
 
 static std::wstring widen(const char *s) {
   int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);

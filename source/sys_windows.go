@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 )
@@ -165,8 +166,8 @@ func fileVersion(path string) string {
 // le tient déjà, on rend aussitôt notre poignée : sinon le verrou resterait
 // en vie après la fermeture de l'autre copie (cas du redémarrage après une
 // mise à jour, où la nouvelle version attend que l'ancienne se ferme).
-func singleInstance() bool {
-	h, _, err := pCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(u16(`Local\NoxLauncher.AbsalomStudio`))))
+func singleInstance(name string) bool {
+	h, _, err := pCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(u16(`Local\`+name))))
 	if h == 0 {
 		return true
 	}
@@ -326,4 +327,119 @@ $o.Close()`
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// ---- Installation (mode Setup) ----
+
+const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\NoxLauncher`
+const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
+
+func installedVersion() string { return regGet("HKCU", uninstallKey, "DisplayVersion") }
+func runAtStartup() bool       { return regGet("HKCU", runKey, "Nox Launcher") != "" }
+
+func regCmd(args ...string) error {
+	return quiet(exec.Command("reg.exe", args...)).Run()
+}
+
+func setRunAtStartup(exe string, on bool) {
+	if on && exe != "" {
+		_ = regCmd("add", `HKCU\`+runKey, "/v", "Nox Launcher", "/t", "REG_SZ", "/d", `"`+exe+`" --tray`, "/f")
+	} else {
+		_ = regCmd("delete", `HKCU\`+runKey, "/v", "Nox Launcher", "/f")
+	}
+}
+
+func registerUninstall(exe string) error {
+	k := `HKCU\` + uninstallKey
+	size := int64(0)
+	if st, err := os.Stat(exe); err == nil {
+		size = st.Size() / 1024
+	}
+	vals := [][3]string{
+		{"DisplayName", "REG_SZ", "Nox Launcher"},
+		{"DisplayVersion", "REG_SZ", appVersion},
+		{"Publisher", "REG_SZ", appStudio},
+		{"DisplayIcon", "REG_SZ", exe + ",0"},
+		{"InstallLocation", "REG_SZ", filepath.Dir(exe)},
+		{"UninstallString", "REG_SZ", `"` + exe + `" --uninstall`},
+		{"URLInfoAbout", "REG_SZ", "https://github.com/" + updateRepo},
+		{"NoModify", "REG_DWORD", "1"},
+		{"NoRepair", "REG_DWORD", "1"},
+		{"EstimatedSize", "REG_DWORD", strconv.FormatInt(size, 10)},
+	}
+	for _, v := range vals {
+		if err := regCmd("add", k, "/v", v[0], "/t", v[1], "/d", v[2], "/f"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func unregisterUninstall() { _ = regCmd("delete", `HKCU\`+uninstallKey, "/f") }
+
+func runPS(script string) error {
+	u := utf16.Encode([]rune(script))
+	b := make([]byte, len(u)*2)
+	for i, c := range u {
+		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
+	}
+	return quiet(exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+		"-EncodedCommand", base64.StdEncoding.EncodeToString(b))).Run()
+}
+
+func psq(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+func createShortcuts(target string, desktop bool) error {
+	ps := `$ErrorActionPreference = 'Stop'
+$w = New-Object -ComObject WScript.Shell
+function Mk($p) { $l = $w.CreateShortcut($p); $l.TargetPath = ` + psq(target) + `; $l.WorkingDirectory = ` + psq(filepath.Dir(target)) + `; $l.IconLocation = ` + psq(target+",0") + `; $l.Description = 'Nox Launcher · Absalom Studio'; $l.Save() }
+Mk ([IO.Path]::Combine([Environment]::GetFolderPath('Programs'), 'Nox Launcher.lnk'))
+`
+	if desktop {
+		ps += "Mk ([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Nox Launcher.lnk'))\n"
+	} else {
+		ps += "Remove-Item -LiteralPath ([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Nox Launcher.lnk')) -ErrorAction SilentlyContinue\n"
+	}
+	return runPS(ps)
+}
+
+func removeShortcuts() {
+	_ = runPS(`foreach ($d in 'Programs','Desktop') { Remove-Item -LiteralPath ([IO.Path]::Combine([Environment]::GetFolderPath($d), 'Nox Launcher.lnk')) -ErrorAction SilentlyContinue }`)
+}
+
+var (
+	pPostMessageW = user32.NewProc("PostMessageW")
+	pIsWindow     = user32.NewProc("IsWindow")
+)
+
+// quitRunningNox ferme pour de bon un Nox ouvert (même rangé près de l'horloge).
+func quitRunningNox() {
+	h, _, _ := pFindWindowW.Call(0, uintptr(unsafe.Pointer(u16(appName))))
+	if h == 0 {
+		return
+	}
+	pPostMessageW.Call(h, 0x8000+44, 0, 0) // WM_APP+44 : quitter
+	for i := 0; i < 40; i++ {
+		if ok, _, _ := pIsWindow.Call(h); ok == 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	time.Sleep(400 * time.Millisecond)
+}
+
+func confirm(title, text string) bool {
+	r, _, _ := pMessageBoxW.Call(0, uintptr(unsafe.Pointer(u16(text))), uintptr(unsafe.Pointer(u16(title))), 0x4|0x20|0x40000)
+	return r == 6 // IDYES
+}
+
+// scheduleRemoval efface le dossier d'installation une fois Nox fermé.
+func scheduleRemoval(dir string, extra []string) {
+	script := "ping -n 3 127.0.0.1 >nul"
+	for _, d := range append([]string{dir}, extra...) {
+		script += ` & rmdir /s /q "` + d + `"`
+	}
+	cmd := quiet(exec.Command("cmd.exe", "/c", script))
+	cmd.Dir = os.TempDir()
+	_ = cmd.Start()
 }
