@@ -203,6 +203,7 @@ h1.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rec
 .srv .st::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 22%, transparent); animation: beat 2.4s ease-in-out infinite; }
 .srv .st.soon { color: var(--soon); } .srv .st.maintenance, .srv .st.closed { color: var(--bad); }
 .srv .st:not(.open)::before { animation: none; }
+.srv .st.offline { color: var(--bad); } .srv .st.offline::before { animation: none; }
 .srv h3 { margin: 8px 0 0; font-family: Cinzel; font-weight: 700; font-size: 26px; line-height: 1.1; letter-spacing: .04em; color: #f6f0e2; }
 .srv .tagline { margin-top: 2px; font-family: Cormorant; font-style: italic; font-size: 18px; color: var(--accent-2); }
 .srv p { margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; max-width: 600px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

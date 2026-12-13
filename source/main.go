@@ -340,6 +340,31 @@ func waitSteam(timeout time.Duration) error {
 	return errors.New("Steam n'a pas démarré à temps. Ouvre Steam, puis clique à nouveau sur Jouer.")
 }
 
+// serverOnline vérifie que le serveur répond : Arcane MP ouvre un serveur web
+// (TCP) sur le même port que le jeu, une simple connexion suffit à le savoir.
+func serverOnline(g *GameDef, srv *Server) bool {
+	addr := withPort(srv.Address, g.DefPort)
+	if addr == "" {
+		return false
+	}
+	c, err := net.DialTimeout("tcp", addr, 2500*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+func findServer(serverID string) (*Server, *GameDef) {
+	sf := loadServers()
+	for i := range sf.Servers {
+		if sf.Servers[i].ID == serverID {
+			return &sf.Servers[i], gameByID(sf.Servers[i].Game)
+		}
+	}
+	return nil, nil
+}
+
 func play(serverID string) error {
 	sf := loadServers()
 	var srv *Server
@@ -363,6 +388,9 @@ func play(serverID string) error {
 	}
 	if strings.TrimSpace(srv.Address) == "" {
 		return errors.New("Aucune adresse n'est renseignée pour ce serveur dans servers.json.")
+	}
+	if !serverOnline(g, srv) {
+		return errors.New(srv.Name + " est hors ligne pour le moment. Réessaie un peu plus tard.")
 	}
 	mu.Lock()
 	saved := settings.Paths[g.ID+".client"]
@@ -506,6 +534,15 @@ func api(addr string) http.Handler {
 		lastPing, pinged = time.Now(), true
 		pingMu.Unlock()
 		writeJSON(w, map[string]bool{"ok": true})
+	}))
+	// Le serveur est-il allumé ? { "online": true|false }
+	mux.HandleFunc("/api/online", guard(func(w http.ResponseWriter, r *http.Request) {
+		srv, g := findServer(str(body(r), "server"))
+		if srv == nil || g == nil || strings.TrimSpace(srv.Address) == "" {
+			writeJSON(w, map[string]bool{"online": false})
+			return
+		}
+		writeJSON(w, map[string]bool{"online": serverOnline(g, srv)})
 	}))
 	// Avant de jouer : Steam est-il nécessaire, et déjà prêt ?
 	mux.HandleFunc("/api/steam", guard(func(w http.ResponseWriter, r *http.Request) {

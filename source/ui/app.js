@@ -118,9 +118,29 @@
     return a + b;
   }
 
+  // État en direct des serveurs (le launcher tente une connexion au port du jeu).
+  const online = {};
+  async function checkOnline() {
+    if (!state) return;
+    const list = [];
+    for (const g of state.games) for (const s of g.servers || []) {
+      if (!g.soon && (s.status || 'open') === 'open' && s.address) list.push(s);
+    }
+    await Promise.all(list.map(async s => {
+      try { online[s.id] = !!(await call('online', { server: s.id })).online; } catch (e) { return; }
+      document.querySelectorAll(`[data-st="${CSS.escape(s.id)}"]`).forEach(el => {
+        el.textContent = online[s.id] ? 'En ligne' : 'Hors ligne';
+        el.classList.toggle('offline', !online[s.id]);
+      });
+    }));
+  }
+
   function serverHTML(s, g, i, compact) {
     const status = g.soon ? 'soon' : (s.status || 'open');
-    const label = { open: 'Ouvert', soon: 'Bientôt', maintenance: 'Maintenance', closed: 'Fermé' }[status] || status;
+    let label = { open: 'Ouvert', soon: 'Bientôt', maintenance: 'Maintenance', closed: 'Fermé' }[status] || status;
+    let stCls = status;
+    if (status === 'open' && online[s.id] === true) label = 'En ligne';
+    if (status === 'open' && online[s.id] === false) { label = 'Hors ligne'; stCls = 'open offline'; }
     const initial = (s.name || '?').replace(/[^A-Za-zÀ-ÿ]/g, '').charAt(0).toUpperCase();
     let btn;
     if (status !== 'open') btn = `<button class="play" disabled>${status === 'soon' ? 'BIENTÔT' : 'FERMÉ'}</button>`;
@@ -137,7 +157,7 @@
       ${logo ? `<div class="srv-aura" style="background-image:url('${logo}')"></div>` : ''}
       <div class="srv-logo">${logo ? `<img src="${logo}" alt="">` : `<span>${esc(initial)}</span>`}</div>
       <div class="info">
-        <div class="kicker"><span class="st ${status}">${esc(label)}</span>${(s.tags || []).map(t => `<i></i>${esc(t)}`).join('')}</div>
+        <div class="kicker"><span class="st ${stCls}" data-st="${esc(s.id)}">${esc(label)}</span>${(s.tags || []).map(t => `<i></i>${esc(t)}`).join('')}</div>
         <h3>${esc(s.name)}</h3>
         ${s.tagline ? `<div class="tagline">${esc(s.tagline)}</div>` : ''}
         ${s.description ? `<p>${esc(s.description)}</p>` : ''}
@@ -241,8 +261,17 @@
         const s = g.servers.find(x => x.id === el.dataset.server);
         document.querySelector('.launch-kicker').textContent = 'Connexion à';
         $('#launch-title').textContent = s.name;
-        $('#launch-sub').textContent = `Ouverture de ${g.client.name}…`;
+        $('#launch-sub').textContent = 'Vérification du serveur…';
         $('#launch').hidden = false;
+        const on = await call('online', { server: s.id });
+        online[s.id] = !!on.online;
+        if (!on.online) {
+          $('#launch').hidden = true;
+          renderGame(false);
+          toast(`${s.name} est hors ligne pour le moment. Réessaie un peu plus tard.`, true);
+          return;
+        }
+        $('#launch-sub').textContent = `Ouverture de ${g.client.name}…`;
         // Arcane MP passe par Steam : on l'ouvre et on attend qu'il soit prêt.
         const st = await call('steam', { server: s.id });
         if (st.steam === 'starting') {
@@ -382,6 +411,8 @@
     current = (state.settings.lastGame && state.games.some(g => g.id === state.settings.lastGame)) ? state.settings.lastGame : state.games[0].id;
     await new Promise(r => setTimeout(r, Math.max(0, 1100 - (Date.now() - t0))));
     refresh();
+    checkOnline();
+    setInterval(checkOnline, 30000);
     pollUpdate(false);
     $('#app').classList.add('ready');
     $('#app').classList.remove('booting');
