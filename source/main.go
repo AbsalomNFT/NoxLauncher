@@ -14,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -143,6 +145,8 @@ type Settings struct {
 	TrayOnClose   bool              `json:"trayOnClose"`
 	LastGame      string            `json:"lastGame,omitempty"`
 	Played        map[string]int64  `json:"played"`
+	// Dernière version du client (Arcane MP…) vue au lancement d'une partie.
+	ClientSeen map[string]string `json:"clientSeen,omitempty"`
 }
 
 var (
@@ -365,6 +369,119 @@ func findServer(serverID string) (*Server, *GameDef) {
 	return nil, nil
 }
 
+// ---- Mises à jour du client (Arcane MP) ----
+
+var (
+	latestMu    sync.Mutex
+	latestCache = map[string]latestEntry{}
+	reVersion   = regexp.MustCompile(`(?:#v|Version\s+|"version"\s*:\s*")(\d+\.\d+\.\d+(?:\.\d+)?)`)
+)
+
+type latestEntry struct {
+	v  string
+	at time.Time
+}
+
+// latestClient lit la page des versions et renvoie la plus récente (cache 20 min).
+func latestClient(g *GameDef) string {
+	if g.Client.Changelog == "" {
+		return ""
+	}
+	latestMu.Lock()
+	e, ok := latestCache[g.ID]
+	latestMu.Unlock()
+	if ok && time.Since(e.at) < 20*time.Minute {
+		return e.v
+	}
+	c := http.Client{Timeout: 6 * time.Second}
+	req, _ := http.NewRequest("GET", g.Client.Changelog, nil)
+	req.Header.Set("User-Agent", "NoxLauncher/"+appVersion)
+	resp, err := c.Do(req)
+	if err != nil {
+		return e.v
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	best := ""
+	for _, mm := range reVersion.FindAllSubmatch(b, -1) {
+		if v := string(mm[1]); best == "" || cmpVersion(v, best) > 0 {
+			best = v
+		}
+	}
+	if best != "" {
+		latestMu.Lock()
+		latestCache[g.ID] = latestEntry{best, time.Now()}
+		latestMu.Unlock()
+	}
+	return best
+}
+
+// cmpVersion compare « 1.17.4 » et « 1.16.10 » chiffre par chiffre.
+func cmpVersion(a, b string) int {
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(pa) || i < len(pb); i++ {
+		var x, y int
+		if i < len(pa) {
+			x, _ = strconv.Atoi(pa[i])
+		}
+		if i < len(pb) {
+			y, _ = strconv.Atoi(pb[i])
+		}
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+// clientUpdate dit si une version plus récente du client existe. On compare à
+// la version installée quand on sait la lire ; sinon à la dernière version déjà
+// vue au moment de jouer (le client se met à jour tout seul à son lancement).
+func clientUpdate(g *GameDef) map[string]any {
+	latest := latestClient(g)
+	out := map[string]any{"latest": latest, "update": false, "url": g.Client.Changelog}
+	if latest == "" {
+		return out
+	}
+	mu.Lock()
+	saved := settings.Paths[g.ID+".client"]
+	seen := settings.ClientSeen[g.ID]
+	mu.Unlock()
+	cl := detectClient(g, saved)
+	if !cl.Found {
+		return out
+	}
+	inst := clientVersion(cl.Path)
+	out["installed"] = inst
+	// Même « famille » de numéros (1.x contre 1.x) : la comparaison est fiable.
+	if inst != "" && strings.SplitN(inst, ".", 2)[0] == strings.SplitN(latest, ".", 2)[0] {
+		out["update"] = cmpVersion(inst, latest) < 0
+		return out
+	}
+	if seen == "" {
+		rememberClient(g.ID, latest)
+		return out
+	}
+	out["update"] = cmpVersion(seen, latest) < 0
+	return out
+}
+
+func rememberClient(gameID, v string) {
+	if v == "" {
+		return
+	}
+	mu.Lock()
+	if settings.ClientSeen == nil {
+		settings.ClientSeen = map[string]string{}
+	}
+	settings.ClientSeen[gameID] = v
+	saveSettings()
+	mu.Unlock()
+}
+
 func play(serverID string) error {
 	sf := loadServers()
 	var srv *Server
@@ -406,6 +523,11 @@ func play(serverID string) error {
 		return errors.New("Impossible de lancer " + g.Client.Name + " : " + err.Error())
 	}
 	_ = cmd.Process.Release()
+	// Le client télécharge sa mise à jour à ce lancement : version « vue ».
+	latestMu.Lock()
+	lv := latestCache[g.ID].v
+	latestMu.Unlock()
+	rememberClient(g.ID, lv)
 	mu.Lock()
 	settings.LastGame = g.ID
 	if settings.Played == nil {
@@ -534,6 +656,15 @@ func api(addr string) http.Handler {
 		lastPing, pinged = time.Now(), true
 		pingMu.Unlock()
 		writeJSON(w, map[string]bool{"ok": true})
+	}))
+	// Une mise à jour du client (Arcane MP) est-elle sortie ?
+	mux.HandleFunc("/api/client-update", guard(func(w http.ResponseWriter, r *http.Request) {
+		g := gameByID(str(body(r), "game"))
+		if g == nil {
+			writeJSON(w, map[string]bool{"update": false})
+			return
+		}
+		writeJSON(w, clientUpdate(g))
 	}))
 	// Le serveur est-il allumé ? { "online": true|false }
 	mux.HandleFunc("/api/online", guard(func(w http.ResponseWriter, r *http.Request) {

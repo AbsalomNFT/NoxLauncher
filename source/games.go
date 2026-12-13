@@ -20,6 +20,7 @@ type ClientDef struct {
 	Protocols  []string // gestionnaires d'URL enregistrés dans Windows
 	Folders    []string // noms de dossiers à chercher sur les disques
 	InstallURL string   // page officielle pour l'installer
+	Changelog  string   // page des versions, pour prévenir des mises à jour
 	Note       string   // texte affiché quand rien n'existe encore
 }
 
@@ -56,6 +57,7 @@ var games = []GameDef{
 			Protocols:  []string{"arcanemp", "hogwartsmp"},
 			Folders:    []string{"ArcaneMP", "Arcane MP", "HogwartsMP", "Hogwarts MP"},
 			InstallURL: "https://arcane.mp/play",
+			Changelog:  "https://arcane.mp/changelog",
 		},
 		DefPort: 27015,
 		Link: func(s Server) string {

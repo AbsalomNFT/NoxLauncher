@@ -111,11 +111,31 @@
     else if (g.client.found) a = check('soft', 'miss', `${esc(g.short)} non détecté`, `${esc(g.client.name)} le cherchera lui-même`, `<button class="mini" data-act="locate" data-kind="game">Localiser</button>`);
     else a = check('miss', 'miss', `${esc(g.short)} non détecté`, 'Installé ailleurs ? Indique où.', `<button class="mini" data-act="locate" data-kind="game">Localiser</button>`);
     const c = g.client;
-    if (c.found) b = check('', 'ok', `${esc(c.name)} <span style="color:var(--muted);font-weight:500">· ${c.version ? 'v' + esc(c.version) + ' · ' : ''}prêt</span>`, esc(c.path), folderBtn(c.path), c.path)
+    const up = clientUpd[g.id];
+    if (c.found && up && up.update) b = check('soft', 'ok', `${esc(c.name)} <span style="color:var(--accent);font-weight:600">· mise à jour ${esc(up.latest)} disponible</span>`,
+      `Elle s'installera toute seule en cliquant sur Jouer${c.version ? ' · installée : v' + esc(c.version) : ''}`,
+      `<button class="mini" data-act="url" data-url="${esc(up.url)}">Nouveautés</button>${folderBtn(c.path)}`, c.path);
+    else if (c.found) b = check('', 'ok', `${esc(c.name)} <span style="color:var(--muted);font-weight:500">· ${c.version ? 'v' + esc(c.version) + ' · ' : ''}${up && up.latest ? 'à jour' : 'prêt'}</span>`, esc(c.path), folderBtn(c.path), c.path)
       .replace('<div class="check ', `<div data-tip="${esc(c.name)} se met à jour tout seul à chaque lancement par Nox" class="check `);
     else b = check('miss', 'miss', `${esc(c.name)} introuvable`, 'Nécessaire pour rejoindre les serveurs',
       `${c.installUrl ? `<button class="mini accent" data-act="url" data-url="${esc(c.installUrl)}">Installer</button>` : ''}<button class="mini" data-act="locate" data-kind="client">Localiser</button>`);
     return a + b;
+  }
+
+  // Mises à jour du client (Arcane MP) : vérifiées au démarrage puis toutes les 30 min.
+  const clientUpd = {};
+  const updToasted = {};
+  async function checkClientUpdates() {
+    if (!state) return;
+    await Promise.all(state.games.filter(g => !g.soon && g.client.found).map(async g => {
+      try { clientUpd[g.id] = await call('client-update', { game: g.id }); } catch (e) { return; }
+      const u = clientUpd[g.id];
+      if (u.update && !updToasted[g.id] && g.id === current) {
+        updToasted[g.id] = true;
+        toast(`${g.client.name} ${u.latest} est sorti. La mise à jour s'installera toute seule en cliquant sur Jouer.`);
+      }
+    }));
+    renderGame(false);
   }
 
   // État en direct des serveurs (le launcher tente une connexion au port du jeu).
@@ -271,15 +291,18 @@
           toast(`${s.name} est hors ligne pour le moment. Réessaie un peu plus tard.`, true);
           return;
         }
-        $('#launch-sub').textContent = `Ouverture de ${g.client.name}…`;
+        const up = clientUpd[g.id];
+        const opening = up && up.update ? `Ouverture de ${g.client.name}, qui va installer sa version ${up.latest}…` : `Ouverture de ${g.client.name}…`;
+        $('#launch-sub').textContent = opening;
         // Arcane MP passe par Steam : on l'ouvre et on attend qu'il soit prêt.
         const st = await call('steam', { server: s.id });
         if (st.steam === 'starting') {
           $('#launch-sub').textContent = 'Ouverture de Steam… connecte-toi si Steam te le demande.';
           await call('steam/wait', {});
-          $('#launch-sub').textContent = `Steam est prêt. Ouverture de ${g.client.name}…`;
+          $('#launch-sub').textContent = 'Steam est prêt. ' + opening;
         }
         const r = await call('play', { server: s.id });
+        if (up && up.update) up.update = false;
         state.settings.played = Object.assign({}, state.settings.played, { [s.id]: Math.floor(Date.now() / 1000) });
         $('#launch-sub').textContent = r.close ? (native ? 'Bon jeu ! Nox se range près de l\'horloge.' : 'Bon jeu ! Nox s\'éteint.') : 'Bon jeu !';
         setTimeout(() => { $('#launch').hidden = true; renderGame(false); }, 3500);
@@ -413,6 +436,8 @@
     refresh();
     checkOnline();
     setInterval(checkOnline, 30000);
+    checkClientUpdates();
+    setInterval(checkClientUpdates, 30 * 60000);
     pollUpdate(false);
     $('#app').classList.add('ready');
     $('#app').classList.remove('booting');
