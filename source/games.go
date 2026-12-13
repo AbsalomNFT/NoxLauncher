@@ -37,6 +37,8 @@ type GameDef struct {
 	DefPort   int
 	Link      func(s Server) string
 	ClientArg func(link string) []string
+	// Le client multijoueur vérifie l'API Steam au lancement : Steam doit tourner.
+	NeedsSteam bool
 }
 
 var games = []GameDef{
@@ -63,7 +65,8 @@ var games = []GameDef{
 			}
 			return l
 		},
-		ClientArg: func(link string) []string { return []string{link} },
+		ClientArg:  func(link string) []string { return []string{link} },
+		NeedsSteam: true,
 	},
 	{
 		ID:       "gta5",

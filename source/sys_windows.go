@@ -443,3 +443,101 @@ func scheduleRemoval(dir string, extra []string) {
 	cmd.Dir = os.TempDir()
 	_ = cmd.Start()
 }
+
+// ---- Steam ----
+// Arcane MP passe par l'API Steam : il faut que Steam tourne, avec un compte
+// connecté, avant de lancer le jeu.
+
+var (
+	pCreateToolhelp32Snapshot = kernel32.NewProc("CreateToolhelp32Snapshot")
+	pProcess32FirstW          = kernel32.NewProc("Process32FirstW")
+	pProcess32NextW           = kernel32.NewProc("Process32NextW")
+)
+
+type processEntry32 struct {
+	Size            uint32
+	Usage           uint32
+	ProcessID       uint32
+	DefaultHeapID   uintptr
+	ModuleID        uint32
+	Threads         uint32
+	ParentProcessID uint32
+	PriClassBase    int32
+	Flags           uint32
+	ExeFile         [260]uint16
+}
+
+// processRunning dit si un processus portant ce nom (ex. steam.exe) tourne.
+func processRunning(name string) bool {
+	snap, _, _ := pCreateToolhelp32Snapshot.Call(0x2, 0) // TH32CS_SNAPPROCESS
+	if snap == uintptr(syscall.InvalidHandle) || snap == 0 {
+		return false
+	}
+	defer syscall.CloseHandle(syscall.Handle(snap))
+	var e processEntry32
+	e.Size = uint32(unsafe.Sizeof(e))
+	r, _, _ := pProcess32FirstW.Call(snap, uintptr(unsafe.Pointer(&e)))
+	for r != 0 {
+		if strings.EqualFold(syscall.UTF16ToString(e.ExeFile[:]), name) {
+			return true
+		}
+		r, _, _ = pProcess32NextW.Call(snap, uintptr(unsafe.Pointer(&e)))
+	}
+	return false
+}
+
+// regDword lit une valeur DWORD (0 si absente).
+func regDword(path, name string) uint32 {
+	var h syscall.Handle
+	if syscall.RegOpenKeyEx(syscall.HKEY_CURRENT_USER, u16(path), 0, syscall.KEY_READ, &h) != nil {
+		return 0
+	}
+	defer syscall.RegCloseKey(h)
+	var typ, v uint32
+	size := uint32(4)
+	if syscall.RegQueryValueEx(h, u16(name), nil, &typ, (*byte)(unsafe.Pointer(&v)), &size) != nil || typ != syscall.REG_DWORD {
+		return 0
+	}
+	return v
+}
+
+func steamExe() string {
+	if p := regGet("HKCU", `Software\Valve\Steam`, "SteamExe"); p != "" {
+		p = filepath.FromSlash(p)
+		if exists(p) {
+			return p
+		}
+	}
+	for _, k := range []struct{ hive, path, name string }{
+		{"HKCU", `Software\Valve\Steam`, "SteamPath"},
+		{"HKLM32", `SOFTWARE\Valve\Steam`, "InstallPath"},
+		{"HKLM", `SOFTWARE\Valve\Steam`, "InstallPath"},
+	} {
+		if d := regGet(k.hive, k.path, k.name); d != "" {
+			if p := filepath.Join(filepath.FromSlash(d), "steam.exe"); exists(p) {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+func steamRunning() bool { return processRunning("steam.exe") }
+
+// steamReady : Steam tourne et un compte est connecté (ActiveUser ≠ 0).
+func steamReady() bool {
+	if !steamRunning() {
+		return false
+	}
+	return regDword(`Software\Valve\Steam\ActiveProcess`, "ActiveUser") != 0
+}
+
+// startSteam ouvre Steam réduit (sans sa grande fenêtre).
+func startSteam(exe string) error {
+	cmd := exec.Command(exe, "-silent")
+	cmd.Dir = filepath.Dir(exe)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}

@@ -286,6 +286,60 @@ func clientVersion(exe string) string {
 	return ""
 }
 
+// steamNeeded indique si le lancement de ce serveur passe par l'API Steam :
+// le jeu doit être la version Steam (pas Epic ni Xbox).
+func steamNeeded(serverID string) bool {
+	sf := loadServers()
+	for _, s := range sf.Servers {
+		if s.ID != serverID {
+			continue
+		}
+		g := gameByID(s.Game)
+		if g == nil || !g.NeedsSteam {
+			return false
+		}
+		mu.Lock()
+		saved := settings.Paths[g.ID+".game"]
+		mu.Unlock()
+		gm := detectGame(g, saved)
+		if !gm.Found {
+			return false
+		}
+		viaSteam := gm.Source == "Steam" || strings.Contains(strings.ToLower(gm.Path), "steamapps")
+		return viaSteam && steamExe() != ""
+	}
+	return false
+}
+
+// waitSteam lance Steam s'il est fermé puis attend qu'un compte soit connecté.
+func waitSteam(timeout time.Duration) error {
+	if steamReady() {
+		return nil
+	}
+	exe := steamExe()
+	if exe == "" {
+		return errors.New("Steam est introuvable sur ce PC. Installe Steam puis réessaie.")
+	}
+	if !steamRunning() {
+		if err := startSteam(exe); err != nil {
+			return errors.New("Impossible de démarrer Steam : " + err.Error())
+		}
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		time.Sleep(700 * time.Millisecond)
+		if steamReady() {
+			// Laisse à Steam le temps d'ouvrir son API avant de lancer le jeu.
+			time.Sleep(3 * time.Second)
+			return nil
+		}
+	}
+	if steamRunning() {
+		return errors.New("Steam est ouvert mais aucun compte n'est connecté. Connecte-toi à Steam, puis clique à nouveau sur Jouer.")
+	}
+	return errors.New("Steam n'a pas démarré à temps. Ouvre Steam, puis clique à nouveau sur Jouer.")
+}
+
 func play(serverID string) error {
 	sf := loadServers()
 	var srv *Server
@@ -451,6 +505,27 @@ func api(addr string) http.Handler {
 		pingMu.Lock()
 		lastPing, pinged = time.Now(), true
 		pingMu.Unlock()
+		writeJSON(w, map[string]bool{"ok": true})
+	}))
+	// Avant de jouer : Steam est-il nécessaire, et déjà prêt ?
+	mux.HandleFunc("/api/steam", guard(func(w http.ResponseWriter, r *http.Request) {
+		id := str(body(r), "server")
+		if !steamNeeded(id) {
+			writeJSON(w, map[string]string{"steam": "none"})
+			return
+		}
+		if steamReady() {
+			writeJSON(w, map[string]string{"steam": "ready"})
+			return
+		}
+		writeJSON(w, map[string]string{"steam": "starting"})
+	}))
+	// Lance Steam si besoin et attend la connexion du compte (2 min maximum).
+	mux.HandleFunc("/api/steam/wait", guard(func(w http.ResponseWriter, r *http.Request) {
+		if err := waitSteam(2 * time.Minute); err != nil {
+			fail(w, err)
+			return
+		}
 		writeJSON(w, map[string]bool{"ok": true})
 	}))
 	mux.HandleFunc("/api/play", guard(func(w http.ResponseWriter, r *http.Request) {

@@ -243,6 +243,13 @@
         $('#launch-title').textContent = s.name;
         $('#launch-sub').textContent = `Ouverture de ${g.client.name}…`;
         $('#launch').hidden = false;
+        // Arcane MP passe par Steam : on l'ouvre et on attend qu'il soit prêt.
+        const st = await call('steam', { server: s.id });
+        if (st.steam === 'starting') {
+          $('#launch-sub').textContent = 'Ouverture de Steam… connecte-toi si Steam te le demande.';
+          await call('steam/wait', {});
+          $('#launch-sub').textContent = `Steam est prêt. Ouverture de ${g.client.name}…`;
+        }
         const r = await call('play', { server: s.id });
         state.settings.played = Object.assign({}, state.settings.played, { [s.id]: Math.floor(Date.now() / 1000) });
         $('#launch-sub').textContent = r.close ? (native ? 'Bon jeu ! Nox se range près de l\'horloge.' : 'Bon jeu ! Nox s\'éteint.') : 'Bon jeu !';

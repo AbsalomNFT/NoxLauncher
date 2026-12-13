@@ -52,3 +52,13 @@ func confirm(t, x string) bool               { return false }
 func scheduleRemoval(d string, e []string)   {}
 func nativeStartHidden(on bool)              {}
 func nativeNoTray()                          {}
+
+// Steam (tests Linux) : NOX_STEAM=chemin, NOX_STEAM_READY=1 si connecté.
+func steamExe() string   { return os.Getenv("NOX_STEAM") }
+func steamRunning() bool { return os.Getenv("NOX_STEAM_RUN") == "1" || steamReady() }
+func steamReady() bool   { return os.Getenv("NOX_STEAM_READY") == "1" }
+func startSteam(exe string) error {
+	fmt.Println("start steam", exe)
+	os.Setenv("NOX_STEAM_RUN", "1")
+	return nil
+}
