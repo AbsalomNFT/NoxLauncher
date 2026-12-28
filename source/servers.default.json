@@ -7,7 +7,7 @@
       "name": "Lumos RP",
       "tagline": "Poudlard · 1892",
       "description": "Un serveur roleplay sérieux dans le monde des sorciers de la fin du XIXᵉ siècle. Météo vivante, besoins, garde-robe, journal, bourse et papiers du Ministère.",
-      "address": "127.0.0.1:27020",
+      "address": "213.156.135.85:27020",
       "password": "",
       "status": "open",
       "tags": [
@@ -15,7 +15,7 @@
         "1892",
         "Arcane MP"
       ],
-      "discord": "",
+      "discord": "https://discord.gg/jYPUtapkyp",
       "website": "",
       "featured": true,
       "logo": "servers/lumos.png"
