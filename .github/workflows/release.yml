@@ -31,7 +31,7 @@ jobs:
           (cd build && x86_64-w64-mingw32-windres -c 65001 -O coff -i release.rc -o ../rsrc_windows_amd64.syso)
           CGO_ENABLED=1 GOOS=windows GOARCH=amd64 \
           CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++ \
-            go build -trimpath -ldflags "-H windowsgui -w -X main.appVersion=${VERSION}" -o ../NoxLauncher.exe .
+            go build -trimpath -ldflags "-H windowsgui -s -w -X main.appVersion=${VERSION}" -o ../NoxLauncher.exe .
           cd ..
           # L'installateur est le même programme : nommé « Setup », il s'installe.
           cp NoxLauncher.exe NoxLauncher-Setup.exe
