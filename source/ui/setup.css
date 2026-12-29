@@ -86,6 +86,9 @@ h1 strong { font-weight: 700; font-size: 38px; background: linear-gradient(180de
 .ghost:hover { color: var(--ink); border-color: rgba(239,233,218,.3); }
 .where { min-width: 0; flex: 1; }
 .where small { display: block; font-size: 10.5px; letter-spacing: .2em; text-transform: uppercase; color: var(--faint); }
+.where .pick { margin-left: 8px; padding: 0; border: 0; background: none; font: inherit; letter-spacing: .14em; color: var(--muted); text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.where .pick:hover { color: var(--ink); }
+.where .pick:disabled { opacity: .5; cursor: wait; }
 .where code { display: block; max-width: 100%; font: 11.5px ui-monospace, Consolas, monospace; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
 .fine { margin: 18px 0 0; font-size: 12px; color: var(--faint); }
 

@@ -3,7 +3,6 @@
 package main
 
 import (
-	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,7 +12,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode/utf16"
 	"unsafe"
 )
 
@@ -33,6 +31,13 @@ var (
 	pGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
 	pGetDpiForSystem     = user32.NewProc("GetDpiForSystem")
 	pSystemParametersW   = user32.NewProc("SystemParametersInfoW")
+
+	advapi32         = syscall.NewLazyDLL("advapi32.dll")
+	pRegCreateKeyExW = advapi32.NewProc("RegCreateKeyExW")
+	pRegSetValueExW  = advapi32.NewProc("RegSetValueExW")
+	pRegDeleteValueW = advapi32.NewProc("RegDeleteValueW")
+	pRegDeleteTreeW  = advapi32.NewProc("RegDeleteTreeW")
+	pShellExecuteW   = syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW")
 )
 
 const (
@@ -296,116 +301,102 @@ func quiet(cmd *exec.Cmd) *exec.Cmd {
 }
 
 func openURL(u string) {
-	_ = quiet(exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", u)).Start()
+	pShellExecuteW.Call(0, uintptr(unsafe.Pointer(u16("open"))), uintptr(unsafe.Pointer(u16(u))), 0, 0, 1) // SW_SHOWNORMAL
 }
 func openFolder(p string) { _ = exec.Command("explorer.exe", p).Start() }
 func openFile(p string)   { _ = exec.Command("notepad.exe", p).Start() }
 
 // pickFile ouvre la boîte « Ouvrir » de Windows (au premier plan).
-func pickFile(title, filter string) (string, error) {
-	esc := func(s string) string { return strings.ReplaceAll(s, "'", "''") }
-	ps := `[Console]::OutputEncoding=[Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Windows.Forms
-[System.Windows.Forms.Application]::EnableVisualStyles()
-$o = New-Object System.Windows.Forms.Form -Property @{TopMost=$true; ShowInTaskbar=$false; StartPosition='CenterScreen'; Width=1; Height=1; Opacity=0}
-$o.Show(); $o.Activate()
-$d = New-Object System.Windows.Forms.OpenFileDialog
-$d.Title = '` + esc(title) + `'
-$d.Filter = '` + esc(filter) + `'
-$d.CheckFileExists = $true
-if ($d.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }
-$o.Close()`
-	u := utf16.Encode([]rune(ps))
-	b := make([]byte, len(u)*2)
-	for i, c := range u {
-		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
-	}
-	cmd := quiet(exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass",
-		"-EncodedCommand", base64.StdEncoding.EncodeToString(b)))
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
-}
+// filter : « Nom|*.exe;*.x|Nom2|*.y ».
+func pickFile(title, filter string) (string, error) { return nativePick(false, title, filter, "") }
+
+// pickFolder ouvre la boîte « Choisir un dossier » de Windows.
+func pickFolder(title, start string) (string, error) { return nativePick(true, title, "", start) }
 
 // ---- Installation (mode Setup) ----
 
 const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\NoxLauncher`
 const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
 
-func installedVersion() string { return regGet("HKCU", uninstallKey, "DisplayVersion") }
-func runAtStartup() bool       { return regGet("HKCU", runKey, "Nox Launcher") != "" }
+func installedVersion() string  { return regGet("HKCU", uninstallKey, "DisplayVersion") }
+func installedLocation() string { return regGet("HKCU", uninstallKey, "InstallLocation") }
+func runAtStartup() bool        { return regGet("HKCU", runKey, "Nox Launcher") != "" }
 
-func regCmd(args ...string) error {
-	return quiet(exec.Command("reg.exe", args...)).Run()
+// Écriture du registre (HKCU seulement) par les fonctions de Windows, sans programme externe.
+func regSet(path, name string, value interface{}) error {
+	var h syscall.Handle
+	var disp uint32
+	r, _, _ := pRegCreateKeyExW.Call(uintptr(syscall.HKEY_CURRENT_USER), uintptr(unsafe.Pointer(u16(path))), 0, 0, 0,
+		uintptr(syscall.KEY_WRITE), 0, uintptr(unsafe.Pointer(&h)), uintptr(unsafe.Pointer(&disp)))
+	if r != 0 {
+		return syscall.Errno(r)
+	}
+	defer syscall.RegCloseKey(h)
+	switch v := value.(type) {
+	case string:
+		w, _ := syscall.UTF16FromString(v)
+		r, _, _ = pRegSetValueExW.Call(uintptr(h), uintptr(unsafe.Pointer(u16(name))), 0, uintptr(syscall.REG_SZ), uintptr(unsafe.Pointer(&w[0])), uintptr(len(w)*2))
+	case uint32:
+		r, _, _ = pRegSetValueExW.Call(uintptr(h), uintptr(unsafe.Pointer(u16(name))), 0, uintptr(syscall.REG_DWORD), uintptr(unsafe.Pointer(&v)), 4)
+	}
+	if r != 0 {
+		return syscall.Errno(r)
+	}
+	return nil
 }
+
+func regDeleteValue(path, name string) {
+	var h syscall.Handle
+	if syscall.RegOpenKeyEx(syscall.HKEY_CURRENT_USER, u16(path), 0, syscall.KEY_WRITE, &h) != nil {
+		return
+	}
+	defer syscall.RegCloseKey(h)
+	pRegDeleteValueW.Call(uintptr(h), uintptr(unsafe.Pointer(u16(name))))
+}
+
+func regDeleteKey(path string) { pRegDeleteTreeW.Call(uintptr(syscall.HKEY_CURRENT_USER), uintptr(unsafe.Pointer(u16(path)))) }
 
 func setRunAtStartup(exe string, on bool) {
 	if on && exe != "" {
-		_ = regCmd("add", `HKCU\`+runKey, "/v", "Nox Launcher", "/t", "REG_SZ", "/d", `"`+exe+`" --tray`, "/f")
+		_ = regSet(runKey, "Nox Launcher", `"`+exe+`" --tray`)
 	} else {
-		_ = regCmd("delete", `HKCU\`+runKey, "/v", "Nox Launcher", "/f")
+		regDeleteValue(runKey, "Nox Launcher")
 	}
 }
 
 func registerUninstall(exe string) error {
-	k := `HKCU\` + uninstallKey
-	size := int64(0)
+	size := uint32(0)
 	if st, err := os.Stat(exe); err == nil {
-		size = st.Size() / 1024
+		size = uint32(st.Size() / 1024)
 	}
-	vals := [][3]string{
-		{"DisplayName", "REG_SZ", "Nox Launcher"},
-		{"DisplayVersion", "REG_SZ", appVersion},
-		{"Publisher", "REG_SZ", appStudio},
-		{"DisplayIcon", "REG_SZ", exe + ",0"},
-		{"InstallLocation", "REG_SZ", filepath.Dir(exe)},
-		{"UninstallString", "REG_SZ", `"` + exe + `" --uninstall`},
-		{"URLInfoAbout", "REG_SZ", "https://github.com/" + updateRepo},
-		{"NoModify", "REG_DWORD", "1"},
-		{"NoRepair", "REG_DWORD", "1"},
-		{"EstimatedSize", "REG_DWORD", strconv.FormatInt(size, 10)},
+	vals := []struct {
+		n string
+		v interface{}
+	}{
+		{"DisplayName", "Nox Launcher"},
+		{"DisplayVersion", appVersion},
+		{"Publisher", appStudio},
+		{"DisplayIcon", exe + ",0"},
+		{"InstallLocation", filepath.Dir(exe)},
+		{"UninstallString", `"` + exe + `" --uninstall`},
+		{"URLInfoAbout", "https://github.com/" + updateRepo},
+		{"NoModify", uint32(1)},
+		{"NoRepair", uint32(1)},
+		{"EstimatedSize", size},
 	}
-	for _, v := range vals {
-		if err := regCmd("add", k, "/v", v[0], "/t", v[1], "/d", v[2], "/f"); err != nil {
+	for _, x := range vals {
+		if err := regSet(uninstallKey, x.n, x.v); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func unregisterUninstall() { _ = regCmd("delete", `HKCU\`+uninstallKey, "/f") }
+func unregisterUninstall() { regDeleteKey(uninstallKey) }
 
-func runPS(script string) error {
-	u := utf16.Encode([]rune(script))
-	b := make([]byte, len(u)*2)
-	for i, c := range u {
-		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
-	}
-	return quiet(exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-		"-EncodedCommand", base64.StdEncoding.EncodeToString(b))).Run()
-}
+func createShortcuts(target string, desktop bool) error { return nativeShortcuts(target, desktop) }
 
-func psq(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-
-func createShortcuts(target string, desktop bool) error {
-	ps := `$ErrorActionPreference = 'Stop'
-$w = New-Object -ComObject WScript.Shell
-function Mk($p) { $l = $w.CreateShortcut($p); $l.TargetPath = ` + psq(target) + `; $l.WorkingDirectory = ` + psq(filepath.Dir(target)) + `; $l.IconLocation = ` + psq(target+",0") + `; $l.Description = 'Nox Launcher · Absalom Studio'; $l.Save() }
-Mk ([IO.Path]::Combine([Environment]::GetFolderPath('Programs'), 'Nox Launcher.lnk'))
-`
-	if desktop {
-		ps += "Mk ([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Nox Launcher.lnk'))\n"
-	} else {
-		ps += "Remove-Item -LiteralPath ([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Nox Launcher.lnk')) -ErrorAction SilentlyContinue\n"
-	}
-	return runPS(ps)
-}
-
-func removeShortcuts() {
-	_ = runPS(`foreach ($d in 'Programs','Desktop') { Remove-Item -LiteralPath ([IO.Path]::Combine([Environment]::GetFolderPath($d), 'Nox Launcher.lnk')) -ErrorAction SilentlyContinue }`)
-}
+func removeShortcuts() { _ = nativeShortcuts("", false) }
 
 var (
 	pPostMessageW = user32.NewProc("PostMessageW")
@@ -433,15 +424,28 @@ func confirm(title, text string) bool {
 	return r == 6 // IDYES
 }
 
-// scheduleRemoval efface le dossier d'installation une fois Nox fermé.
+// scheduleRemoval efface le dossier d'installation (et les fichiers en plus).
+// dir vide : seuls les éléments de extra sont effacés. Le programme en cours (le
+// désinstalleur lui-même) ne peut pas s'effacer : il est d'abord déplacé dans le
+// dossier temporaire de Windows, qui se vide de lui-même.
 func scheduleRemoval(dir string, extra []string) {
-	script := "ping -n 3 127.0.0.1 >nul"
-	for _, d := range append([]string{dir}, extra...) {
-		script += ` & rmdir /s /q "` + d + `"`
+	time.Sleep(800 * time.Millisecond) // laisse le temps à un Nox ouvert de se fermer
+	self, _ := os.Executable()
+	list := extra
+	if dir != "" {
+		list = append([]string{dir}, extra...)
 	}
-	cmd := quiet(exec.Command("cmd.exe", "/c", script))
-	cmd.Dir = os.TempDir()
-	_ = cmd.Start()
+	for _, d := range list {
+		if self != "" && (strings.EqualFold(d, self) || strings.HasPrefix(strings.ToLower(self), strings.ToLower(strings.TrimRight(d, `\`)+`\`))) {
+			_ = os.Rename(self, filepath.Join(os.TempDir(), fmt.Sprintf("NoxLauncher-desinstalle-%d.exe", time.Now().UnixNano())))
+		}
+		for i := 0; i < 5; i++ {
+			if err := os.RemoveAll(d); err == nil {
+				break
+			}
+			time.Sleep(400 * time.Millisecond)
+		}
+	}
 }
 
 // ---- Steam ----
@@ -467,24 +471,28 @@ type processEntry32 struct {
 	ExeFile         [260]uint16
 }
 
-// processRunning dit si un processus portant ce nom (ex. steam.exe) tourne.
-func processRunning(name string) bool {
+// processIDs donne les identifiants des processus portant ce nom (ex. steam.exe).
+func processIDs(name string) []uint32 {
 	snap, _, _ := pCreateToolhelp32Snapshot.Call(0x2, 0) // TH32CS_SNAPPROCESS
 	if snap == uintptr(syscall.InvalidHandle) || snap == 0 {
-		return false
+		return nil
 	}
 	defer syscall.CloseHandle(syscall.Handle(snap))
+	var ids []uint32
 	var e processEntry32
 	e.Size = uint32(unsafe.Sizeof(e))
 	r, _, _ := pProcess32FirstW.Call(snap, uintptr(unsafe.Pointer(&e)))
 	for r != 0 {
 		if strings.EqualFold(syscall.UTF16ToString(e.ExeFile[:]), name) {
-			return true
+			ids = append(ids, e.ProcessID)
 		}
 		r, _, _ = pProcess32NextW.Call(snap, uintptr(unsafe.Pointer(&e)))
 	}
-	return false
+	return ids
 }
+
+// processRunning dit si un processus portant ce nom (ex. steam.exe) tourne.
+func processRunning(name string) bool { return len(processIDs(name)) > 0 }
 
 // regDword lit une valeur DWORD (0 si absente).
 func regDword(path, name string) uint32 {
@@ -524,12 +532,28 @@ func steamExe() string {
 
 func steamRunning() bool { return processRunning("steam.exe") }
 
-// steamReady : Steam tourne et un compte est connecté (ActiveUser ≠ 0).
+// steamReady : Steam tourne et un compte est connecté.
+// Steam laisse parfois dans le registre l'ActiveUser et le pid d'une session
+// précédente : on vérifie que ce pid est bien celui d'un steam.exe vivant.
 func steamReady() bool {
-	if !steamRunning() {
+	ids := processIDs("steam.exe")
+	if len(ids) == 0 {
 		return false
 	}
-	return regDword(`Software\Valve\Steam\ActiveProcess`, "ActiveUser") != 0
+	const key = `Software\Valve\Steam\ActiveProcess`
+	if regDword(key, "ActiveUser") == 0 {
+		return false
+	}
+	pid := regDword(key, "pid")
+	if pid == 0 {
+		return true // ancienne version de Steam sans pid : on se fie à ActiveUser
+	}
+	for _, id := range ids {
+		if id == pid {
+			return true
+		}
+	}
+	return false
 }
 
 // startSteam ouvre Steam réduit (sans sa grande fenêtre).

@@ -12,10 +12,13 @@ void nox_set_tray(int on);
 void nox_hide(void);
 void nox_start_hidden(int on);
 void nox_notify(const char* title, const char* text);
+int nox_pick(int folder, const char* title, const char* filter, const char* start, char* out, int outlen);
+int nox_shortcuts(const char* target, int desktop);
 */
 import "C"
 
 import (
+	"errors"
 	"runtime"
 	"unsafe"
 )
@@ -67,4 +70,43 @@ func nativeNotify(title, text string) {
 	defer C.free(unsafe.Pointer(ct))
 	defer C.free(unsafe.Pointer(cx))
 	C.nox_notify(ct, cx)
+}
+
+// nativePick ouvre la boîte « Ouvrir » de Windows (fichier, ou dossier si folder).
+func nativePick(folder bool, title, filter, start string) (string, error) {
+	ct, cf, cs := C.CString(title), C.CString(filter), C.CString(start)
+	defer C.free(unsafe.Pointer(ct))
+	defer C.free(unsafe.Pointer(cf))
+	defer C.free(unsafe.Pointer(cs))
+	buf := make([]byte, 4096)
+	f := 0
+	if folder {
+		f = 1
+	}
+	r := C.nox_pick(C.int(f), ct, cf, cs, (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)))
+	if r < 0 {
+		return "", errors.New("la boîte de choix de Windows n'a pas pu s'ouvrir")
+	}
+	if r == 0 {
+		return "", nil
+	}
+	n := 0
+	for n < len(buf) && buf[n] != 0 {
+		n++
+	}
+	return string(buf[:n]), nil
+}
+
+// nativeShortcuts crée (ou retire, target vide) les raccourcis du menu Démarrer et du Bureau.
+func nativeShortcuts(target string, desktop bool) error {
+	ct := C.CString(target)
+	defer C.free(unsafe.Pointer(ct))
+	d := 0
+	if desktop {
+		d = 1
+	}
+	if C.nox_shortcuts(ct, C.int(d)) != 0 {
+		return errors.New("les raccourcis n'ont pas pu être créés")
+	}
+	return nil
 }

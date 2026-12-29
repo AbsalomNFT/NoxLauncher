@@ -39,12 +39,32 @@
   }
 
   let info = null;
+  let chosenDir = '';
+  function setDir(dir) {
+    chosenDir = dir || '';
+    $('#dir').textContent = chosenDir || '—';
+    $('#dir').title = chosenDir;
+  }
+  // « Changer » : la boîte « Choisir un dossier » de Windows. Nox s'installe dans
+  // son propre sous-dossier « Nox Launcher » à l'endroit choisi.
+  $('#b-pick').onclick = async () => {
+    const btn = $('#b-pick');
+    btn.disabled = true;
+    try {
+      const r = await call('setup/pick', { dir: chosenDir });
+      if (r.dir) setDir(r.dir);
+    } catch (e) {
+      $('#already').hidden = false;
+      $('#already').textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
   (async () => {
     try {
       info = await call('setup/info');
       $('#ver').textContent = 'v' + info.version;
-      $('#dir').textContent = info.dir;
-      $('#dir').title = info.dir;
+      setDir(info.dir);
       $('#o-startup').checked = !!info.startup;
       if (info.installed) {
         const c = cmpVer(info.version, info.installed);
@@ -73,7 +93,7 @@
     tick();
     const timer = setInterval(() => { if (k < items.length) tick(); }, 480);
     try {
-      await call('setup/install', { desktop: $('#o-desktop').checked, startup: $('#o-startup').checked });
+      await call('setup/install', { dir: chosenDir, desktop: $('#o-desktop').checked, startup: $('#o-startup').checked });
       clearInterval(timer);
       while (k <= items.length) { tick(); await new Promise(r => setTimeout(r, 160)); }
       $('#meter').style.width = '100%';

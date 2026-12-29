@@ -262,3 +262,108 @@ extern "C" void nox_notify(const char *title, const char *text) {
     delete n;
   }, n);
 }
+
+// ---- Boîtes « Ouvrir », raccourcis : les API de Windows, sans script ----
+#include <shobjidl.h>
+#include <shlobj.h>
+#include <knownfolders.h>
+#include <vector>
+
+static std::string narrow(const wchar_t *w) {
+  int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+  std::string s(n > 0 ? n - 1 : 0, '\0');
+  if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+  return s;
+}
+
+// Choisir un fichier (folder = 0, filter = « Nom|*.exe;*.x|Nom2|*.y ») ou un dossier (folder = 1).
+// Écrit le chemin choisi (UTF-8) dans out ; renvoie 1 si choisi, 0 si annulé, -1 en cas d'erreur.
+extern "C" int nox_pick(int folder, const char *title, const char *filter, const char *start, char *out, int outlen) {
+  HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+  int ret = -1;
+  IFileOpenDialog *d = nullptr;
+  if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) {
+    DWORD opts = 0;
+    d->GetOptions(&opts);
+    d->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
+    std::wstring t = widen(title ? title : "");
+    if (!t.empty()) d->SetTitle(t.c_str());
+    std::vector<std::wstring> parts;
+    if (!folder && filter && *filter) {
+      std::wstring f = widen(filter), cur;
+      for (wchar_t c : f) { if (c == L'|') { parts.push_back(cur); cur.clear(); } else cur += c; }
+      parts.push_back(cur);
+    }
+    std::vector<COMDLG_FILTERSPEC> specs;
+    for (size_t i = 0; i + 1 < parts.size(); i += 2) specs.push_back({parts[i].c_str(), parts[i + 1].c_str()});
+    if (!specs.empty()) d->SetFileTypes((UINT)specs.size(), specs.data());
+    if (start && *start) {
+      IShellItem *si = nullptr;
+      std::wstring s = widen(start);
+      if (SUCCEEDED(SHCreateItemFromParsingName(s.c_str(), nullptr, IID_PPV_ARGS(&si)))) { d->SetFolder(si); si->Release(); }
+    }
+    HWND owner = (H && IsWindow(H) && IsWindowVisible(H)) ? H : GetForegroundWindow();
+    HRESULT hr = d->Show(owner);
+    if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) ret = 0;
+    else if (SUCCEEDED(hr)) {
+      IShellItem *r = nullptr;
+      if (SUCCEEDED(d->GetResult(&r))) {
+        PWSTR p = nullptr;
+        if (SUCCEEDED(r->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
+          std::string s = narrow(p);
+          if ((int)s.size() < outlen) { memcpy(out, s.c_str(), s.size() + 1); ret = 1; }
+          CoTaskMemFree(p);
+        }
+        r->Release();
+      }
+    }
+    d->Release();
+  }
+  if (SUCCEEDED(init)) CoUninitialize();
+  return ret;
+}
+
+static bool known_folder(REFKNOWNFOLDERID id, std::wstring &out) {
+  PWSTR p = nullptr;
+  if (FAILED(SHGetKnownFolderPath(id, 0, nullptr, &p))) return false;
+  out = p;
+  CoTaskMemFree(p);
+  return true;
+}
+
+static bool make_link(const std::wstring &lnk, const std::wstring &target, const std::wstring &dir, const std::wstring &desc) {
+  IShellLinkW *l = nullptr;
+  if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&l)))) return false;
+  l->SetPath(target.c_str());
+  l->SetWorkingDirectory(dir.c_str());
+  l->SetIconLocation(target.c_str(), 0);
+  l->SetDescription(desc.c_str());
+  IPersistFile *f = nullptr;
+  bool ok = false;
+  if (SUCCEEDED(l->QueryInterface(IID_PPV_ARGS(&f)))) { ok = SUCCEEDED(f->Save(lnk.c_str(), TRUE)); f->Release(); }
+  l->Release();
+  return ok;
+}
+
+// Raccourcis « Nox Launcher » : menu Démarrer (toujours) et Bureau (si desktop).
+// target vide : on les retire. Renvoie 0 si tout va bien.
+extern "C" int nox_shortcuts(const char *target, int desktop) {
+  HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+  int ret = 0;
+  std::wstring programs, bureau;
+  known_folder(FOLDERID_Programs, programs);
+  known_folder(FOLDERID_Desktop, bureau);
+  std::wstring t = widen(target ? target : "");
+  std::wstring dir = t.substr(0, t.find_last_of(L"\\/") == std::wstring::npos ? 0 : t.find_last_of(L"\\/"));
+  const std::wstring nom = L"\\Nox Launcher.lnk";
+  if (t.empty()) {
+    if (!programs.empty()) DeleteFileW((programs + nom).c_str());
+    if (!bureau.empty()) DeleteFileW((bureau + nom).c_str());
+  } else {
+    if (programs.empty() || !make_link(programs + nom, t, dir, L"Nox Launcher, Absalom Studio")) ret = -1;
+    if (desktop) { if (bureau.empty() || !make_link(bureau + nom, t, dir, L"Nox Launcher, Absalom Studio")) ret = -1; }
+    else if (!bureau.empty()) DeleteFileW((bureau + nom).c_str());
+  }
+  if (SUCCEEDED(init)) CoUninitialize();
+  return ret;
+}

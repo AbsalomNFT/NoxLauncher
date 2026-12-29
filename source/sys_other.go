@@ -41,6 +41,8 @@ func openWindow(url string, w, h int) func() {
 
 func singleInstance(name string) bool        { return true }
 func installedVersion() string               { return os.Getenv("NOX_INSTALLED") }
+func installedLocation() string              { return os.Getenv("NOX_INSTALL_DIR") }
+func pickFolder(t, s string) (string, error) { return os.Getenv("NOX_PICK_DIR"), nil }
 func runAtStartup() bool                     { return false }
 func setRunAtStartup(exe string, on bool)    {}
 func registerUninstall(exe string) error     { return nil }

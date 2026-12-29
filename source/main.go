@@ -309,8 +309,25 @@ func steamNeeded(serverID string) bool {
 		if !gm.Found {
 			return false
 		}
-		viaSteam := gm.Source == "Steam" || strings.Contains(strings.ToLower(gm.Path), "steamapps")
-		return viaSteam && steamExe() != ""
+		return isSteamCopy(gm) && steamExe() != ""
+	}
+	return false
+}
+
+// isSteamCopy : le jeu est la version Steam. Trouvé dans une bibliothèque Steam,
+// ou choisi à la main mais avec les fichiers de l'API Steam (pas Epic ni Xbox).
+func isSteamCopy(gm Found) bool {
+	if gm.Source == "Steam" || strings.Contains(strings.ToLower(gm.Path), "steamapps") {
+		return true
+	}
+	for _, rel := range []string{
+		`Phoenix\Binaries\Win64\steam_api64.dll`,
+		`Engine\Binaries\ThirdParty\Steamworks`,
+		`steam_appid.txt`,
+	} {
+		if exists(filepath.Join(gm.Path, rel)) {
+			return true
+		}
 	}
 	return false
 }
@@ -324,6 +341,7 @@ func waitSteam(timeout time.Duration) error {
 	if exe == "" {
 		return errors.New("Steam est introuvable sur ce PC. Installe Steam puis réessaie.")
 	}
+	started := time.Now()
 	if !steamRunning() {
 		if err := startSteam(exe); err != nil {
 			return errors.New("Impossible de démarrer Steam : " + err.Error())
@@ -333,9 +351,16 @@ func waitSteam(timeout time.Duration) error {
 	for time.Now().Before(deadline) {
 		time.Sleep(700 * time.Millisecond)
 		if steamReady() {
-			// Laisse à Steam le temps d'ouvrir son API avant de lancer le jeu.
-			time.Sleep(3 * time.Second)
-			return nil
+			// Steam vient d'ouvrir : il lui faut encore quelques secondes pour ouvrir
+			// son API (sinon Arcane MP la trouve fermée). On attend au moins 12 s
+			// après le démarrage de Steam, et toujours 4 s après la connexion.
+			if wait := 12*time.Second - time.Since(started); wait > 0 {
+				time.Sleep(wait)
+			}
+			time.Sleep(4 * time.Second)
+			if steamReady() {
+				return nil
+			}
 		}
 	}
 	if steamRunning() {
